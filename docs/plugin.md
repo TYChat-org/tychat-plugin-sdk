@@ -63,6 +63,55 @@ TYChat 主程序只负责**聊天客户端**。服务端（Hub）等附加能力
 
 ---
 
+## 3.5 UI 注入
+
+插件可以在 `plugin.json` 里声明要往主程序界面里加什么，主程序负责渲染。
+**插件不需要写任何界面代码**。
+
+```json
+{
+  "ui": {
+    "menu": [
+      { "label": "启动服务端", "action": "launch" },
+      { "label": "打开数据目录", "action": "open", "target": "%APPDATA%\\TYChat" }
+    ],
+    "panel": {
+      "title": "服务端",
+      "file": "panel.html"
+    }
+  }
+}
+```
+
+### menu（菜单项）
+
+主程序会把它们加到顶部「服务」菜单里，按数组顺序排列。
+
+| action | 行为 | target |
+|---|---|---|
+| `launch` | 启动插件的 `entry` | 忽略 |
+| `open` | 用系统默认程序打开 | 文件/目录路径，支持变量 |
+| `url` | 用浏览器打开 | URL |
+| `message` | 弹提示框 | 提示文本 |
+
+`target` 支持的变量：`%APPDATA%`、`%LOCALAPPDATA%`、`%PROGRAMFILES%`、`%PROGRAMFILES(X86)%`、`%USERPROFILE%`、`%TEMP%`。
+
+未声明 `ui.menu` 时，`type: "server"` 的插件会得到一个默认的「启动服务端」菜单项。
+
+### panel（侧栏面板）
+
+主程序右侧的标签页会多出一个面板，显示 `file` 指向的 HTML。
+
+- `file` 相对插件目录
+- 主程序用 `QTextBrowser` 渲染，支持基础 HTML/CSS（**不支持 JavaScript**）
+- 面板文件不存在时忽略该面板，插件本身仍可用
+- `title` 最多显示 12 个字符
+
+### 安全约束
+
+- `entry` 与面板文件都必须位于插件目录内，路径穿越会被拒绝
+- 插件声明的 UI 只是数据，主程序不会执行插件提供的任何脚本
+
 ## 4. 加载时机
 
 主程序启动时：
