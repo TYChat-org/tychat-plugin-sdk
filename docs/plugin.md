@@ -60,6 +60,7 @@ TYChat 主程序只负责**聊天客户端**。服务端（Hub）等附加能力
 |---|---|---|
 | `server` | 提供聊天服务端 | 在「服务」菜单显示「启动服务端」入口 |
 | `tool` | 辅助工具 | 预留，当前不加载 |
+| `builtin` | **官方内置插件** | 没有独立进程，`entry` 可为空，界面由主程序渲染 |
 
 ---
 
@@ -100,12 +101,42 @@ TYChat 主程序只负责**聊天客户端**。服务端（Hub）等附加能力
 
 ### panel（侧栏面板）
 
-主程序右侧的标签页会多出一个面板，显示 `file` 指向的 HTML。
+主程序右侧的标签页会多出一个面板。`panel.type` 决定渲染方式：
 
-- `file` 相对插件目录
-- 主程序用 `QTextBrowser` 渲染，支持基础 HTML/CSS（**不支持 JavaScript**）
-- 面板文件不存在时忽略该面板，插件本身仍可用
+| type | 渲染方式 | 需要的字段 |
+|---|---|---|
+| `html`（默认） | `QTextBrowser` 渲染 HTML | `file` |
+| `plugin-manager` | **主程序原生的插件管理界面** | 无 |
+
+- `html` 面板：`file` 相对插件目录，支持基础 HTML/CSS（**不支持 JavaScript**）；文件不存在则忽略该面板
+- `plugin-manager` 面板：由主程序绘制，提供插件列表、启用/禁用、备份、还原、删除、安装
 - `title` 最多显示 12 个字符
+
+### 内置插件：ExPluginManager
+
+安装包自带 `ExPlugin/ExPluginManager/`，是一个 `type: "builtin"` 的官方插件：
+
+```json
+{
+  "id": "ExPluginManager",
+  "name": "插件管理",
+  "type": "builtin",
+  "entry": "",
+  "ui": { "panel": { "title": "插件", "type": "plugin-manager" } }
+}
+```
+
+它没有独立进程，`ui.panel.type = "plugin-manager"` 触发主程序渲染原生管理界面：
+
+| 功能 | 说明 |
+|---|---|
+| 列出 | 表格显示名称、版本、类型、启用状态 |
+| 启用/禁用 | 目录名加 `_disabled_` 前缀，扫描时跳过 |
+| 备份 | 复制到 `ExPlugin/.backups/<id>-<时间戳>/` |
+| 还原 | 从备份列表选择恢复，覆盖当前目录 |
+| 删除 | 删除插件目录（内置插件不可删） |
+| 安装 | 选择外部插件目录导入 |
+| 打开目录 | 资源管理器定位到插件目录 |
 
 ### 安全约束
 
@@ -178,3 +209,4 @@ ExPlugin\hub\
 | 版本 | 日期 | 变更 |
 |---|---|---|
 | v1 | 2026-12-13 | 初版：目录规范、plugin.json 字段、类型、加载时机 |
+| v1.1 | 2026-12-13 | 增加 `builtin` 类型、`ui.panel.type`、ExPluginManager 内置插件 |
