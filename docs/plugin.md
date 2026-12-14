@@ -323,4 +323,5 @@ ExPlugin\hub\
 | v1.2 | 2026-12-14 | 内核重构为 XPR（`apiVersion = 1`）：解析 v2 清单（`runtime` / `contributes` / `requires` / `permissions` / `subscriptions`），v1 清单零改动继续可用；新增面板路径越界防护；插件 id 重复时只登记先扫描到的那个 |
 | v1.3 | 2026-12-14 | 插件改为**受管进程**：日志区、停止/重启、崩溃退避重启与熔断；新增 `runtime.stdio`（默认 `inherit`，`rpc` 才桥接 NDJSON）；面板增加启动/停止/重启按钮；主程序退出时停止插件 |
 | v1.4 | 2026-12-14 | 菜单注入支持 `ui.menuTitle`：插件菜单可单独组成顶级菜单（Hub 插件改为「服务端」菜单，含启动/停止/重启/状态/打开目录）；新增 `stop`/`restart`/`status` 动作、`-` 分隔线、`%PLUGINDIR%` 变量 |
-| v1.5 | 2026-12-14 | 新增 `ui.statusFile`（插件运行状态由主程序读取展示）；菜单项按运行状态自动置灰；Hub 插件记住上次配置（`%APPDATA%\TYChat\hub.config`），启动时一键复用 |
+| v1.5 | 2026-12-14 | 新增 `ui.statusFile`（插件运行状态由主程序读取展示）；菜单项按运行状态自动置灰；Hub 插件记住上次配置，启动时一键复用 |
+| v1.6 | 2026-12-14 | Hub 插件的配置/数据库/状态/文件统一改到 `<插件目录>\settings\`，不再依赖 `%APPDATA%`；程序目录不可写时自动回退到 `%APPDATA%\TYChat`；数据库路径自动清理引号、转绝对路径并做可写自检 |
