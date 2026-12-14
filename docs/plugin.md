@@ -161,6 +161,39 @@ TYChat 主程序只负责**聊天客户端**。服务端（Hub）等附加能力
 
 - `label` 写成 `-` 时渲染为分隔线（不触发任何动作）。
 - `stop` / `restart` / `status` 只对**进程型插件**有意义；内置插件没有进程，调用会给出提示。
+- **菜单项会按运行状态自动置灰**：`launch` 在插件运行中不可点，`stop` / `restart` 在未运行时不可点；
+  `open` / `url` / `message` / `status` 始终可用。
+
+### statusFile（运行状态文件）
+
+插件运行时可以把自身状态写成 JSON，主程序「运行状态」动作会读取并展示，**插件不需要写任何 UI 代码**：
+
+```json
+{
+  "ui": {
+    "statusFile": "%APPDATA%\\TYChat\\hub.state"
+  }
+}
+```
+
+Hub 插件就是这么做的——启动时把端口、邀请码、PID 写进 `hub.state`，点「服务端 → 运行状态…」就能看到：
+
+```
+运行状态：
+  pid：12345
+  name：研发部
+  port：8418
+  invite：ABC123
+  discovery：公开
+  db：C:\Users\...\TYChat\tychat.db
+  started：2026-12-14 18:30:00
+```
+
+规则：
+
+- 路径支持与菜单 target 相同的变量（`%APPDATA%`、`%PLUGINDIR%` 等），加载清单时就展开
+- 文件不存在或不是合法 JSON 时静默忽略，不影响插件运行
+- 写文件是插件的责任；主程序只读
 
 `target` 支持的变量：`%PLUGINDIR%`（插件自己所在目录）、`%APPDATA%`、`%LOCALAPPDATA%`、
 `%PROGRAMFILES%`、`%PROGRAMFILES(X86)%`、`%USERPROFILE%`、`%TEMP%`。
@@ -290,3 +323,4 @@ ExPlugin\hub\
 | v1.2 | 2026-12-14 | 内核重构为 XPR（`apiVersion = 1`）：解析 v2 清单（`runtime` / `contributes` / `requires` / `permissions` / `subscriptions`），v1 清单零改动继续可用；新增面板路径越界防护；插件 id 重复时只登记先扫描到的那个 |
 | v1.3 | 2026-12-14 | 插件改为**受管进程**：日志区、停止/重启、崩溃退避重启与熔断；新增 `runtime.stdio`（默认 `inherit`，`rpc` 才桥接 NDJSON）；面板增加启动/停止/重启按钮；主程序退出时停止插件 |
 | v1.4 | 2026-12-14 | 菜单注入支持 `ui.menuTitle`：插件菜单可单独组成顶级菜单（Hub 插件改为「服务端」菜单，含启动/停止/重启/状态/打开目录）；新增 `stop`/`restart`/`status` 动作、`-` 分隔线、`%PLUGINDIR%` 变量 |
+| v1.5 | 2026-12-14 | 新增 `ui.statusFile`（插件运行状态由主程序读取展示）；菜单项按运行状态自动置灰；Hub 插件记住上次配置（`%APPDATA%\TYChat\hub.config`），启动时一键复用 |
