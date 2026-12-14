@@ -1,0 +1,259 @@
+'use strict';
+
+/**
+ * xpr.cjs 自测：注入内存流模拟内核，验证 SDK 的协议行为。
+ *
+ * 不依赖 TYChat 主程序，也不依赖任何外部包：
+ *   node selftest.cjs
+ *
+ * 覆盖：握手、welcome、事件分发、RPC 往返、超时、ping 自动回包、
+ *       未知请求错误码、shutdown 回调。
+ */
+
+const { PassThrough } = require('node:stream');
+const readline = require('node:readline');
+
+const { Host, XPR_API_VERSION } = require('./xpr.cjs');
+
+let pass = 0;
+let fail = 0;
+
+function check(cond, label) {
+  if (cond) {
+    pass++;
+    console.log(`  ok   ${label}`);
+  } else {
+    fail++;
+    console.error(`  FAIL ${label}`);
+  }
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * 搭一个假的「内核侧」：
+ *   output 是插件写给内核的帧，input 是内核写给插件的帧
+ */
+function harness(options = {}) {
+  const input = new PassThrough();
+  const output = new PassThrough();
+
+  const received = [];
+  readline.createInterface({ input: output }).on('line', (line) => {
+    try {
+      received.push(JSON.parse(line));
+    } catch {
+      received.push({ __unparsable: line });
+    }
+  });
+
+  const host = new Host({
+    input,
+    output,
+    logStream: null, // 自测里不关心 stderr
+    autoExit: false,
+    timeoutMs: 300,
+    ...options,
+  }).start();
+
+  const feed = (obj) => input.write(JSON.stringify(obj) + '\n');
+
+  const waitFor = async (pred, timeoutMs = 800) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (pred(received)) return true;
+      await sleep(5);
+    }
+    return false;
+  };
+
+  return { host, received, feed, waitFor, input, output };
+}
+
+async function main() {
+  console.log('xpr SDK selftest');
+
+  // 1. 启动即握手
+  {
+    const h = harness();
+    const ok = await h.waitFor((r) => r.some((m) => m.method === 'plugin.hello'));
+    const hello = h.received.find((m) => m.method === 'plugin.hello');
+    check(ok, '启动后自动发送 plugin.hello');
+    check(hello && hello.params.apiVersion === XPR_API_VERSION, 'hello 带正确的 apiVersion');
+    check(hello && hello.jsonrpc === '2.0', '符合 JSON-RPC 2.0');
+  }
+
+  // 2. host.welcome → ready
+  {
+    const h = harness();
+    let info = null;
+    h.host.onReady((p) => {
+      info = p;
+    });
+    h.feed({ jsonrpc: '2.0', method: 'host.welcome', params: { apiVersion: 1, pluginId: 't' } });
+
+    const ok = await h.waitFor(() => info !== null);
+    check(ok, 'welcome 触发 onReady');
+    check(h.host.ready === true, 'ready 状态为真');
+    check(info && info.pluginId === 't', 'onReady 收到 welcome 参数');
+  }
+
+  // 3. 事件分发
+  {
+    const h = harness();
+    let got = null;
+    h.host.on('chat.message.inbound', (payload) => {
+      got = payload;
+    });
+
+    h.feed({
+      jsonrpc: '2.0',
+      method: 'host.event',
+      params: { topic: 'chat.message.inbound', payload: { message: { text: 'hi' } } },
+    });
+
+    const ok = await h.waitFor(() => got !== null);
+    check(ok, '订阅的主题收到事件');
+    check(got && got.message.text === 'hi', '事件 payload 完整');
+  }
+
+  // 4. 未订阅的主题不触发
+  {
+    const h = harness();
+    let called = false;
+    h.host.on('presence.changed', () => {
+      called = true;
+    });
+
+    h.feed({
+      jsonrpc: '2.0',
+      method: 'host.event',
+      params: { topic: 'chat.message.inbound', payload: { message: { text: 'x' } } },
+    });
+
+    await sleep(50);
+    check(called === false, '未注册 handler 的主题不触发');
+  }
+
+  // 5. RPC 往返
+  {
+    const h = harness();
+    const promise = h.host.chat.send('#general', 'pong');
+
+    const ok = await h.waitFor((r) => r.some((m) => m.method === 'chat.sendAsUser'));
+    const req = h.received.find((m) => m.method === 'chat.sendAsUser');
+    check(ok, 'chat.send 发出 chat.sendAsUser');
+    check(req && req.params.text === 'pong', '请求参数正确');
+    check(req && req.params.conversationId === '#general', '会话 id 正确');
+
+    h.feed({ jsonrpc: '2.0', id: req.id, result: { id: 'm1', seq: 0 } });
+    const res = await promise;
+    check(res && res.id === 'm1', 'Promise 收到回包结果');
+  }
+
+  // 6. 错误回包 → Promise reject
+  {
+    const h = harness();
+    const promise = h.host.conv.list();
+
+    await h.waitFor((r) => r.some((m) => m.method === 'conv.list'));
+    const req = h.received.find((m) => m.method === 'conv.list');
+
+    h.feed({
+      jsonrpc: '2.0',
+      id: req.id,
+      error: { code: -32003, message: '权限不足' },
+    });
+
+    let err = null;
+    try {
+      await promise;
+    } catch (e) {
+      err = e;
+    }
+    check(err && err.code === -32003, '错误回包转成带 code 的异常');
+  }
+
+  // 7. 请求超时
+  {
+    const h = harness({ timeoutMs: 80 });
+    let err = null;
+    try {
+      await h.host.conv.list();
+    } catch (e) {
+      err = e;
+    }
+    check(err && err.code === -32001, '超时返回 -32001');
+  }
+
+  // 8. host.ping 自动回包
+  {
+    const h = harness();
+    h.feed({ jsonrpc: '2.0', id: 99, method: 'host.ping', params: {} });
+
+    const ok = await h.waitFor((r) => r.some((m) => m.id === 99 && m.result !== undefined));
+    check(ok, 'host.ping 自动回应');
+  }
+
+  // 9. 未知请求回 -32601
+  {
+    const h = harness();
+    h.feed({ jsonrpc: '2.0', id: 7, method: 'nope.unknown', params: {} });
+
+    const ok = await h.waitFor((r) => r.some((m) => m.id === 7 && m.error));
+    const resp = h.received.find((m) => m.id === 7);
+    check(ok && resp.error.code === -32601, '未知请求回 -32601');
+  }
+
+  // 10. shutdown 回调
+  {
+    const h = harness();
+    let reason = null;
+    h.host.onShutdown((p) => {
+      reason = p.reason;
+    });
+
+    h.feed({ jsonrpc: '2.0', method: 'host.shutdown', params: { reason: 'test' } });
+    const ok = await h.waitFor(() => reason !== null);
+    check(ok && reason === 'test', 'shutdown 通知触发回调');
+  }
+
+  // 11. 管道中间件（M4 预留接口）
+  {
+    const h = harness();
+    h.host.onPipeline('inbound', (message) => ({
+      action: 'replace',
+      message: { ...message, text: message.text.toUpperCase() },
+    }));
+
+    h.feed({
+      jsonrpc: '2.0',
+      id: 11,
+      method: 'host.pipeline.invoke',
+      params: { stage: 'inbound', message: { text: 'abc' } },
+    });
+
+    const ok = await h.waitFor((r) => r.some((m) => m.id === 11 && m.result !== undefined));
+    const resp = h.received.find((m) => m.id === 11);
+    check(ok, '管道请求有回包');
+    check(resp && resp.result.action === 'replace' && resp.result.message.text === 'ABC',
+      '管道 handler 的返回值被回传');
+  }
+
+  // 12. 非 JSON 行容错
+  {
+    const h = harness();
+    h.input.write('this is not json\n');
+    h.feed({ jsonrpc: '2.0', id: 12, method: 'host.ping', params: {} });
+    const ok = await h.waitFor((r) => r.some((m) => m.id === 12));
+    check(ok, '非 JSON 行不会打断后续协议帧');
+  }
+
+  console.log(`\nPASS ${pass} / FAIL ${fail}`);
+  process.exit(fail === 0 ? 0 : 1);
+}
+
+main().catch((err) => {
+  console.error('selftest 崩溃:', err);
+  process.exit(1);
+});

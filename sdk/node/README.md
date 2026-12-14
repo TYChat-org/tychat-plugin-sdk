@@ -1,0 +1,127 @@
+# @tychat/xpr —— JS 插件 SDK
+
+把 TYChat 插件的 JSON-RPC 协议封装成普通 JS 调用：**插件作者不碰 stdin/stdout，不拼帧，不管请求 id。**
+
+## 为什么要这层
+
+进程内 C++ 插件必须和主程序用**完全相同的编译器 ABI 与 Qt 版本**，主程序一升 Qt 就得全体重编译；
+JS 插件跑在独立进程里，只通过文本协议通信，**不依赖任何 ABI**。
+
+| | C++ 进程内插件 | JS 插件（本 SDK） |
+|---|---|---|
+| ABI 依赖 | 强（编译器 + Qt 版本） | 无 |
+| 主程序升级 | 需重编译 | 无需改动 |
+| 崩溃影响 | 可能拖垮主程序 | 只死自己，内核可重启 |
+| 上手成本 | 需要 Qt 工程 | 一个 `.cjs` 文件 |
+
+## 怎么用
+
+1. 把 `xpr.cjs` 复制到你的插件目录
+2. 写 `main.cjs`（**必须是 `.cjs`**，避免父目录 `"type": "module"` 把它当 ESM）
+3. 清单里用 `node.exe` 作为 entry：
+
+```json
+{
+  "apiVersion": 1,
+  "id": "myplugin",
+  "name": "我的插件",
+  "version": "1.0.0",
+  "runtime": {
+    "type": "process",
+    "entry": "node.exe",
+    "args": ["main.cjs"],
+    "stdio": "rpc"
+  },
+  "permissions": ["chat.read"],
+  "subscriptions": ["chat.message.inbound"]
+}
+```
+
+```js
+const { connect } = require('./xpr.cjs');
+
+const host = connect();                    // 自动发 plugin.hello
+
+host.on('chat.message.inbound', (payload) => {
+  const m = payload.message;
+  if (m.text === '!ping') {
+    host.chat.send(m.conversationId, 'pong').catch(err => host.log.error(err.message));
+  }
+});
+
+host.log.info('已启动');                    // 走 RPC，进插件面板日志
+host.trace('调试信息');                      // 只走 stderr，不占 RPC
+```
+
+## API
+
+### 生命周期
+
+| 方法 | 说明 |
+|---|---|
+| `connect(options?)` | 创建并启动，自动握手 |
+| `host.ready` | 是否已收到 `host.welcome` |
+| `host.info` | `welcome` 参数（apiVersion / permissions / capabilities / slots） |
+| `host.onReady(fn)` | 握手完成回调 |
+| `host.onShutdown(fn)` | 内核请求停止（默认随后 `exit(0)`） |
+| `host.onError(fn)` | 回调抛异常时触发 |
+| `host.stop()` | 请求内核停止自己 |
+
+### 事件
+
+```js
+host.on(topic, fn)      // 只有清单 subscriptions 里声明过的主题才会被推送
+host.once(topic, fn)
+host.off(topic, fn?)
+```
+
+主题全集见 `docs/plugin-api.md` 第 2 节（13 个）。
+
+### RPC（全部返回 Promise）
+
+| 调用 | 对应方法 |
+|---|---|
+| `host.chat.send(conv, text)` | `chat.sendAsUser` |
+| `host.chat.history(conv, {limit})` | `chat.history` |
+| `host.conv.list()` | `conv.list` |
+| `host.notify(title, body)` | `host.notify` |
+| `host.ui.statusbar(slot, text, {ttlMs})` | `ui.statusbar.set` |
+| `host.ui.panel(panelId, payload)` | `ui.panel.update` |
+| `host.config.get(key)` / `.set(key, value)` | `host.config.*` |
+| `host.store.get(key)` / `.set(key, value)` | `host.storage.*` |
+| `host.log(level, msg)` + `.debug/.info/.warn/.error` | `host.log` |
+| `host.request(method, params)` | 任意方法（底层逃生口） |
+
+### 预留（内核 M3/M4 接入后启用）
+
+```js
+host.onPipeline('inbound', (message) => ({ action: 'pass' }));  // 必须 16ms 内返回
+host.onUiAction('my.button', (ctx) => ({ insertText: 'hi' }));   // 输入框工具条按钮
+```
+
+## 错误处理
+
+失败一律 reject 一个带 `code` 的 `XprError`：
+
+```js
+try {
+  await host.chat.send('#general', 'hi');
+} catch (err) {
+  // -32001 超时 / -32003 权限不足 / -32004 状态不允许 / -32601 方法不存在
+  host.log.error(`${err.code} ${err.message}`);
+}
+```
+
+## 约定
+
+- **`stdout` 只能输出协议帧**——SDK 已经替你写了；你自己的调试输出请用 `host.trace()` 或 `console.error`。
+- 回包必须带原请求的 `id`——SDK 自动处理。
+- 回调里的异常不会打死进程，会被 `onError` 捕获并写 stderr。
+
+## 自测
+
+```bash
+node sdk/node/selftest.cjs
+```
+
+不依赖主程序，注入内存流跑完整协议闭环（21 项断言）。

@@ -1,0 +1,14 @@
+{
+  "name": "@tychat/xpr",
+  "version": "1.0.0",
+  "private": true,
+  "description": "XPR 插件 SDK：把 TYChat 插件的 JSON-RPC 协议封装成普通 JS 调用",
+  "type": "commonjs",
+  "main": "xpr.cjs",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "selftest": "node selftest.cjs"
+  }
+}
