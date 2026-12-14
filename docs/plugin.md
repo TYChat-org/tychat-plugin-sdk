@@ -52,6 +52,45 @@ TYChat 主程序只负责**聊天客户端**。服务端（Hub）等附加能力
 
 主程序扫描时**校验失败就跳过该插件**，不影响其它插件和主程序本身。
 
+### 2.1 契约版本（apiVersion，XPR 内核）
+
+主程序内置的插件内核自 v1.2 起名为 **XPR**，契约版本 `apiVersion = 1`。
+
+```json
+{
+  "apiVersion": 1,
+  "id": "hub",
+  "name": "TYChat 服务端",
+  "version": "0.2.0",
+  "runtime": {
+    "type": "process",
+    "entry": "TYChat-backend.exe",
+    "args": ["--host-bridge"],
+    "readyTimeoutMs": 5000
+  },
+  "requires": { "hostApi": 1, "plugins": [] },
+  "permissions": ["fs.read:plugin", "net.listen:8418"],
+  "contributes": {
+    "capabilities": ["service.hub"],
+    "menus": [{ "label": "启动服务端", "action": "launch" }],
+    "panels": [{ "title": "服务端", "renderer": "html", "file": "panel.html" }]
+  },
+  "subscriptions": ["chat.message.inbound"]
+}
+```
+
+| 规则 | 说明 |
+|---|---|
+| `apiVersion` | 可选。**缺失按 1 处理并标记 legacy**；大于内核支持版本时拒绝加载 |
+| `runtime.type` | `process`（独立进程）/ `in-process`（内置）。取代第 3 节的 `type` |
+| `type` | v1 字段，仍接受；`server` / `tool` / `builtin` 会自动映射成等价能力 |
+| `contributes` | 取代 `ui`：`menus` / `panels` / `capabilities` / `pipelines` |
+| 未知字段 | 一律忽略，保证向前兼容 |
+
+> v2 清单的**运行期能力**（RPC 方法、事件订阅、槽位、权限拦截）尚在开发中：
+> 目前内核只解析并登记声明，`subscriptions` / `permissions` 暂不生效。
+> 完整设计见 [plugin-kernel-v1.md](plugin-kernel-v1.md)。
+
 ---
 
 ## 3. 插件类型
@@ -158,12 +197,15 @@ TYChat 主程序只负责**聊天客户端**。服务端（Hub）等附加能力
 
 ## 5. 启动插件
 
-主程序通过 `QProcess` 启动 `<插件目录>/<entry>`：
+主程序通过 `QProcess` 启动 `<插件目录>/<entry>` 并**托管**它：
 
-- 工作目录设为**插件目录**
-- 子进程独立运行，不阻塞主程序
-- 主程序退出不影响已启动的插件
-- 插件退出后主程序不做处理（用户可再次启动）
+- 工作目录设为插件目录
+- 子进程由内核管理，不阻塞主程序
+- `stdout` / `stderr` 收进插件面板的日志区（每插件保留最近 2000 行）
+- 启动后立即关闭子进程的 stdin：GUI 进程没有控制台，交互式插件读 stdin 会永久阻塞
+- 插件面板可「停止 / 重启」；停止顺序为 `host.shutdown` → 3 s 后 terminate → 再 2 s 后 kill
+- 崩溃后按 1s / 2s / 3s 退避自动重启，60 秒内超过 3 次则熔断为「失败」，不再自动重启
+- **主程序退出时会一并停止插件进程**（与 v1.2 之前「退出不影响插件」不同）
 
 ---
 
@@ -213,3 +255,5 @@ ExPlugin\hub\
 |---|---|---|
 | v1 | 2026-12-13 | 初版：目录规范、plugin.json 字段、类型、加载时机 |
 | v1.1 | 2026-12-13 | 增加 `builtin` 类型、`ui.panel.type`、ExPluginManager 内置插件 |
+| v1.2 | 2026-12-14 | 内核重构为 XPR（`apiVersion = 1`）：解析 v2 清单（`runtime` / `contributes` / `requires` / `permissions` / `subscriptions`），v1 清单零改动继续可用；新增面板路径越界防护；插件 id 重复时只登记先扫描到的那个 |
+| v1.3 | 2026-12-14 | 插件改为**受管进程**：日志区、停止/重启、崩溃退避重启与熔断；新增 `runtime.stdio`（默认 `inherit`，`rpc` 才桥接 NDJSON）；面板增加启动/停止/重启按钮；主程序退出时停止插件 |
