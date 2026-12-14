@@ -97,7 +97,7 @@ TYChat 主程序只负责**聊天客户端**。服务端（Hub）等附加能力
 
 | type | 含义 | 主程序行为 |
 |---|---|---|
-| `server` | 提供聊天服务端 | 在「服务」菜单显示「启动服务端」入口 |
+| `server` | 提供聊天服务端 | 声明 `ui.menuTitle` 时菜单收进独立顶级菜单；否则在「服务」菜单显示「启动服务端」 |
 | `tool` | 辅助工具 | 预留，当前不加载 |
 | `builtin` | **官方内置插件** | 没有独立进程，`entry` 可为空，界面由主程序渲染 |
 
@@ -125,16 +125,48 @@ TYChat 主程序只负责**聊天客户端**。服务端（Hub）等附加能力
 
 ### menu（菜单项）
 
-主程序会把它们加到顶部「服务」菜单里，按数组顺序排列。
+默认情况下，主程序会把它们加到顶部「服务」菜单里，按数组顺序排列。
+
+**声明 `ui.menuTitle` 后**，本插件的菜单项不再进「服务」菜单，而是单独组成一个
+以该标题命名的**顶级菜单**（例：Hub 插件的「服务端」）。这适合"服务端管理"这类
+需要独立入口的功能块：
+
+```json
+{
+  "ui": {
+    "menuTitle": "服务端",
+    "menu": [
+      { "label": "启动服务端", "action": "launch" },
+      { "label": "停止服务端", "action": "stop" },
+      { "label": "重启服务端", "action": "restart" },
+      { "label": "-" },
+      { "label": "运行状态…", "action": "status" },
+      { "label": "-" },
+      { "label": "打开数据目录", "action": "open", "target": "%APPDATA%\\TYChat" },
+      { "label": "打开插件目录", "action": "open", "target": "%PLUGINDIR%" }
+    ]
+  }
+}
+```
 
 | action | 行为 | target |
 |---|---|---|
 | `launch` | 启动插件的 `entry` | 忽略 |
+| `stop` | 停止该插件进程（受管插件） | 忽略 |
+| `restart` | 重启插件进程 | 忽略 |
+| `status` | 弹出运行状态：状态、PID、最近 12 行日志 | 忽略 |
 | `open` | 用系统默认程序打开 | 文件/目录路径，支持变量 |
 | `url` | 用浏览器打开 | URL |
 | `message` | 弹提示框 | 提示文本 |
 
-`target` 支持的变量：`%APPDATA%`、`%LOCALAPPDATA%`、`%PROGRAMFILES%`、`%PROGRAMFILES(X86)%`、`%USERPROFILE%`、`%TEMP%`。
+- `label` 写成 `-` 时渲染为分隔线（不触发任何动作）。
+- `stop` / `restart` / `status` 只对**进程型插件**有意义；内置插件没有进程，调用会给出提示。
+
+`target` 支持的变量：`%PLUGINDIR%`（插件自己所在目录）、`%APPDATA%`、`%LOCALAPPDATA%`、
+`%PROGRAMFILES%`、`%PROGRAMFILES(X86)%`、`%USERPROFILE%`、`%TEMP%`。
+
+> `%PLUGINDIR%` 展开发生在打开动作那一刻，因此插件不需要知道安装位置——无论装到
+> `C:\Program Files\TYChat` 还是自定义目录都成立。
 
 未声明 `ui.menu` 时，`type: "server"` 的插件会得到一个默认的「启动服务端」菜单项。
 
@@ -257,3 +289,4 @@ ExPlugin\hub\
 | v1.1 | 2026-12-13 | 增加 `builtin` 类型、`ui.panel.type`、ExPluginManager 内置插件 |
 | v1.2 | 2026-12-14 | 内核重构为 XPR（`apiVersion = 1`）：解析 v2 清单（`runtime` / `contributes` / `requires` / `permissions` / `subscriptions`），v1 清单零改动继续可用；新增面板路径越界防护；插件 id 重复时只登记先扫描到的那个 |
 | v1.3 | 2026-12-14 | 插件改为**受管进程**：日志区、停止/重启、崩溃退避重启与熔断；新增 `runtime.stdio`（默认 `inherit`，`rpc` 才桥接 NDJSON）；面板增加启动/停止/重启按钮；主程序退出时停止插件 |
+| v1.4 | 2026-12-14 | 菜单注入支持 `ui.menuTitle`：插件菜单可单独组成顶级菜单（Hub 插件改为「服务端」菜单，含启动/停止/重启/状态/打开目录）；新增 `stop`/`restart`/`status` 动作、`-` 分隔线、`%PLUGINDIR%` 变量 |
