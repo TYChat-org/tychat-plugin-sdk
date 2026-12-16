@@ -33,8 +33,8 @@
     "args": ["main.cjs"],
     "stdio": "rpc"
   },
-  "permissions": ["chat.read"],
-  "subscriptions": ["chat.message.inbound"]
+  "permissions": ["ChatRead"],
+  "subscriptions": ["ChatMessageInbound"]
 }
 ```
 
@@ -45,7 +45,7 @@ const { connect } = require('./xpr.cjs');
 
 const host = connect();                       // 自动握手
 
-host.on('chat.message.inbound', (payload) => {
+host.on('ChatMessageInbound', (payload) => {
   const m = payload.message;
   if (m.text === '!hello') {
     host.chat.send(m.conversationId, '你好呀').catch(() => {});
@@ -81,11 +81,11 @@ host.log.info('hello 插件已启动');             // 进插件面板的日志�
 清单里 `subscriptions` 声明过的主题才会推送——**没声明就一条都不发**。
 
 ```json
-"subscriptions": ["chat.message.inbound", "presence.changed"]
+"subscriptions": ["ChatMessageInbound", "PresenceChanged"]
 ```
 
 ```js
-host.on('chat.message.inbound', (p) => {
+host.on('ChatMessageInbound', (p) => {
   console.log(p.message.text, p.message.senderName);
 });
 ```
@@ -94,11 +94,11 @@ host.on('chat.message.inbound', (p) => {
 
 | 主题 | 时机 |
 |---|---|
-| `chat.message.inbound` | 收到别人发的消息（落库后、渲染前） |
-| `chat.message.outbound` | 自己发出的消息 |
-| `presence.changed` | 在线名单变化 |
-| `conn.state` | 连接状态变化 |
-| `conv.created` / `conv.updated` | 会话新增 / 未读变化 |
+| `ChatMessageInbound` | 收到别人发的消息（落库后、渲染前） |
+| `ChatMessageOutbound` | 自己发出的消息 |
+| `PresenceChanged` | 在线名单变化 |
+| `ConnState` | 连接状态变化 |
+| `ConvCreated` / `ConvUpdated` | 会话新增 / 未读变化 |
 
 ---
 
@@ -111,7 +111,7 @@ await host.chat.send('#general', 'hi');       // 以用户身份发消息（需�
 await host.conv.list();                        // 会话列表
 await host.chat.history('#general', { limit: 20 });
 await host.notify('提示', '完成了');            // 桌面通知
-await host.ui.statusbar('statusbar.right', '运行中');
+await host.ui.statusbar('StatusbarRight', '运行中');
 await host.config.set('lastRun', Date.now());  // 插件私有配置
 await host.store.get('counter');               // 插件私有 KV 存储
 ```
@@ -126,7 +126,7 @@ await host.store.get('counter');               // 插件私有 KV 存储
 
 ```json
 "contributes": {
-  "panels": [{ "id": "hello.panel", "slot": "tabs.right", "title": "你好", "renderer": "kv" }]
+  "panels": [{ "id": "hello.panel", "slot": "TabsRight", "title": "你好", "renderer": "kv" }]
 }
 ```
 
@@ -147,12 +147,12 @@ host.ui.panel('hello.panel', {
 
 ```json
 "contributes": {
-  "pipelines": [{ "stage": "outbound", "priority": 100 }]
+  "pipelines": [{ "stage": "Outbound", "priority": 100 }]
 }
 ```
 
 ```js
-host.onPipeline('outbound', (message) => {
+host.onPipeline('Outbound', (message) => {
   if (message.text.includes('secret')) return { action: 'drop' };
   return { action: 'replace', message: { ...message, text: message.text + ' [已签名]' } };
 });
@@ -178,7 +178,7 @@ host.onPipeline('outbound', (message) => {
 
 ### 6.3 握手必须在 5 秒内
 
-`connect()` 会自动发 `plugin.hello`。如果自己写裸协议，忘记握手会在
+`connect()` 会自动发 `PluginHello`。如果自己写裸协议，忘记握手会在
 `readyTimeoutMs`（默认 5000）后被判定失败并终止进程。
 
 ### 6.4 声明了权限才有权限
@@ -230,15 +230,15 @@ host.onPipeline('outbound', (message) => {
   "version": "1.0.0",
   "runtime": { "type": "process", "entry": "node.exe", "args": ["main.cjs"], "stdio": "rpc" },
   "permissions": [],
-  "subscriptions": ["chat.message.inbound"]
+  "subscriptions": ["ChatMessageInbound"]
 }
 ```
 
 ```js
 const { connect } = require('./xpr.cjs');
 const host = connect();
-host.on('chat.message.inbound', (p) => host.log.info(`收到：${p.message.text}`));
+host.on('ChatMessageInbound', (p) => host.log.info(`收到：${p.message.text}`));
 ```
 
-需要更多例子：`examples/ExPlugin/pingpong/`（裸协议写法，看协议原始形态）、
+需要更多例子：`examples/ExPlugin/PingPong/`（裸协议写法，看协议原始形态）、
 `sdk/node/README.md`（SDK API 全表）。

@@ -74,13 +74,13 @@ TYChat 主程序只负责**聊天客户端**。服务端（Hub）等附加能力
     "readyTimeoutMs": 5000
   },
   "requires": { "hostApi": 1, "plugins": [] },
-  "permissions": ["fs.read:plugin", "net.listen:8418"],
+  "permissions": ["FsReadPlugin", "NetListen:8418"],
   "contributes": {
     "capabilities": ["service.hub"],
     "menus": [{ "label": "启动服务端", "action": "launch" }],
     "panels": [{ "title": "服务端", "renderer": "html", "file": "panel.html" }]
   },
-  "subscriptions": ["chat.message.inbound"]
+  "subscriptions": ["ChatMessageInbound"]
 }
 ```
 
@@ -273,7 +273,7 @@ Hub 插件就是这么做的——启动时把端口、邀请码、PID 写进 `h
 - 子进程由内核管理，不阻塞主程序
 - `stdout` / `stderr` 收进插件面板的日志区（每插件保留最近 2000 行）
 - 启动后立即关闭子进程的 stdin：GUI 进程没有控制台，交互式插件读 stdin 会永久阻塞
-- 插件面板可「停止 / 重启」；停止顺序为 `host.shutdown` → 3 s 后 terminate → 再 2 s 后 kill
+- 插件面板可「停止 / 重启」；停止顺序为 `HostShutdown` → 3 s 后 terminate → 再 2 s 后 kill
 - 崩溃后按 1s / 2s / 3s 退避自动重启，60 秒内超过 3 次则熔断为「失败」，不再自动重启
 - **主程序退出时会一并停止插件进程**（与 v1.2 之前「退出不影响插件」不同）
 

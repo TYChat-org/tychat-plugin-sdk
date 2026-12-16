@@ -76,21 +76,21 @@ async function main() {
   // 1. 启动即握手
   {
     const h = harness();
-    const ok = await h.waitFor((r) => r.some((m) => m.method === 'plugin.hello'));
-    const hello = h.received.find((m) => m.method === 'plugin.hello');
-    check(ok, '启动后自动发送 plugin.hello');
+    const ok = await h.waitFor((r) => r.some((m) => m.method === 'PluginHello'));
+    const hello = h.received.find((m) => m.method === 'PluginHello');
+    check(ok, '启动后自动发送 PluginHello');
     check(hello && hello.params.apiVersion === XPR_API_VERSION, 'hello 带正确的 apiVersion');
     check(hello && hello.jsonrpc === '2.0', '符合 JSON-RPC 2.0');
   }
 
-  // 2. host.welcome → ready
+  // 2. HostWelcome → ready
   {
     const h = harness();
     let info = null;
     h.host.onReady((p) => {
       info = p;
     });
-    h.feed({ jsonrpc: '2.0', method: 'host.welcome', params: { apiVersion: 1, pluginId: 't' } });
+    h.feed({ jsonrpc: '2.0', method: 'HostWelcome', params: { apiVersion: 1, pluginId: 't' } });
 
     const ok = await h.waitFor(() => info !== null);
     check(ok, 'welcome 触发 onReady');
@@ -102,14 +102,14 @@ async function main() {
   {
     const h = harness();
     let got = null;
-    h.host.on('chat.message.inbound', (payload) => {
+    h.host.on('ChatMessageInbound', (payload) => {
       got = payload;
     });
 
     h.feed({
       jsonrpc: '2.0',
-      method: 'host.event',
-      params: { topic: 'chat.message.inbound', payload: { message: { text: 'hi' } } },
+      method: 'HostEvent',
+      params: { topic: 'ChatMessageInbound', payload: { message: { text: 'hi' } } },
     });
 
     const ok = await h.waitFor(() => got !== null);
@@ -121,14 +121,14 @@ async function main() {
   {
     const h = harness();
     let called = false;
-    h.host.on('presence.changed', () => {
+    h.host.on('PresenceChanged', () => {
       called = true;
     });
 
     h.feed({
       jsonrpc: '2.0',
-      method: 'host.event',
-      params: { topic: 'chat.message.inbound', payload: { message: { text: 'x' } } },
+      method: 'HostEvent',
+      params: { topic: 'ChatMessageInbound', payload: { message: { text: 'x' } } },
     });
 
     await sleep(50);
@@ -140,9 +140,9 @@ async function main() {
     const h = harness();
     const promise = h.host.chat.send('#general', 'pong');
 
-    const ok = await h.waitFor((r) => r.some((m) => m.method === 'chat.sendAsUser'));
-    const req = h.received.find((m) => m.method === 'chat.sendAsUser');
-    check(ok, 'chat.send 发出 chat.sendAsUser');
+    const ok = await h.waitFor((r) => r.some((m) => m.method === 'ChatSendAsUser'));
+    const req = h.received.find((m) => m.method === 'ChatSendAsUser');
+    check(ok, 'chat.send 发出 ChatSendAsUser');
     check(req && req.params.text === 'pong', '请求参数正确');
     check(req && req.params.conversationId === '#general', '会话 id 正确');
 
@@ -156,8 +156,8 @@ async function main() {
     const h = harness();
     const promise = h.host.conv.list();
 
-    await h.waitFor((r) => r.some((m) => m.method === 'conv.list'));
-    const req = h.received.find((m) => m.method === 'conv.list');
+    await h.waitFor((r) => r.some((m) => m.method === 'ConvList'));
+    const req = h.received.find((m) => m.method === 'ConvList');
 
     h.feed({
       jsonrpc: '2.0',
@@ -186,13 +186,13 @@ async function main() {
     check(err && err.code === -32001, '超时返回 -32001');
   }
 
-  // 8. host.ping 自动回包
+  // 8. HostPing 自动回包
   {
     const h = harness();
-    h.feed({ jsonrpc: '2.0', id: 99, method: 'host.ping', params: {} });
+    h.feed({ jsonrpc: '2.0', id: 99, method: 'HostPing', params: {} });
 
     const ok = await h.waitFor((r) => r.some((m) => m.id === 99 && m.result !== undefined));
-    check(ok, 'host.ping 自动回应');
+    check(ok, 'HostPing 自动回应');
   }
 
   // 9. 未知请求回 -32601
@@ -213,7 +213,7 @@ async function main() {
       reason = p.reason;
     });
 
-    h.feed({ jsonrpc: '2.0', method: 'host.shutdown', params: { reason: 'test' } });
+    h.feed({ jsonrpc: '2.0', method: 'HostShutdown', params: { reason: 'test' } });
     const ok = await h.waitFor(() => reason !== null);
     check(ok && reason === 'test', 'shutdown 通知触发回调');
   }
@@ -221,7 +221,7 @@ async function main() {
   // 11. 管道中间件（M4 预留接口）
   {
     const h = harness();
-    h.host.onPipeline('inbound', (message) => ({
+    h.host.onPipeline('Inbound', (message) => ({
       action: 'replace',
       message: { ...message, text: message.text.toUpperCase() },
     }));
@@ -229,8 +229,8 @@ async function main() {
     h.feed({
       jsonrpc: '2.0',
       id: 11,
-      method: 'host.pipeline.invoke',
-      params: { stage: 'inbound', message: { text: 'abc' } },
+      method: 'HostPipelineInvoke',
+      params: { stage: 'Inbound', message: { text: 'abc' } },
     });
 
     const ok = await h.waitFor((r) => r.some((m) => m.id === 11 && m.result !== undefined));
@@ -244,7 +244,7 @@ async function main() {
   {
     const h = harness();
     h.input.write('this is not json\n');
-    h.feed({ jsonrpc: '2.0', id: 12, method: 'host.ping', params: {} });
+    h.feed({ jsonrpc: '2.0', id: 12, method: 'HostPing', params: {} });
     const ok = await h.waitFor((r) => r.some((m) => m.id === 12));
     check(ok, '非 JSON 行不会打断后续协议帧');
   }

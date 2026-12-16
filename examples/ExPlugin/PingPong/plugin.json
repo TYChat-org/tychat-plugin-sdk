@@ -1,7 +1,7 @@
 {
   "apiVersion": 1,
-  "id": "pingpong",
-  "name": "乒乓",
+  "id": "PingPong",
+  "name": "PingPong",
   "version": "1.0.0",
   "description": "收到 !ping 自动回 pong —— XPR 的最小可用示例插件",
   "author": "neolxsky",
@@ -12,6 +12,6 @@
     "stdio": "rpc",
     "readyTimeoutMs": 5000
   },
-  "permissions": ["chat.read", "chat.sendAsUser"],
-  "subscriptions": ["chat.message.inbound"]
+  "permissions": ["ChatRead", "ChatSendAsUser"],
+  "subscriptions": ["ChatMessageInbound"]
 }

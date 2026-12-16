@@ -32,17 +32,17 @@ JS 插件跑在独立进程里，只通过文本协议通信，**不依赖任何
     "args": ["main.cjs"],
     "stdio": "rpc"
   },
-  "permissions": ["chat.read"],
-  "subscriptions": ["chat.message.inbound"]
+  "permissions": ["ChatRead"],
+  "subscriptions": ["ChatMessageInbound"]
 }
 ```
 
 ```js
 const { connect } = require('./xpr.cjs');
 
-const host = connect();                    // 自动发 plugin.hello
+const host = connect();                    // 自动发 PluginHello
 
-host.on('chat.message.inbound', (payload) => {
+host.on('ChatMessageInbound', (payload) => {
   const m = payload.message;
   if (m.text === '!ping') {
     host.chat.send(m.conversationId, 'pong').catch(err => host.log.error(err.message));
@@ -60,7 +60,7 @@ host.trace('调试信息');                      // 只走 stderr，不占 RPC
 | 方法 | 说明 |
 |---|---|
 | `connect(options?)` | 创建并启动，自动握手 |
-| `host.ready` | 是否已收到 `host.welcome` |
+| `host.ready` | 是否已收到 `HostWelcome` |
 | `host.info` | `welcome` 参数（apiVersion / permissions / capabilities / slots） |
 | `host.onReady(fn)` | 握手完成回调 |
 | `host.onShutdown(fn)` | 内核请求停止（默认随后 `exit(0)`） |
@@ -81,21 +81,21 @@ host.off(topic, fn?)
 
 | 调用 | 对应方法 |
 |---|---|
-| `host.chat.send(conv, text)` | `chat.sendAsUser` |
-| `host.chat.history(conv, {limit})` | `chat.history` |
-| `host.conv.list()` | `conv.list` |
-| `host.notify(title, body)` | `host.notify` |
-| `host.ui.statusbar(slot, text, {ttlMs})` | `ui.statusbar.set` |
-| `host.ui.panel(panelId, payload)` | `ui.panel.update` |
+| `host.chat.send(conv, text)` | `ChatSendAsUser` |
+| `host.chat.history(conv, {limit})` | `ChatHistory` |
+| `host.conv.list()` | `ConvList` |
+| `host.notify(title, body)` | `HostNotify` |
+| `host.ui.statusbar(slot, text, {ttlMs})` | `UiStatusbarSet` |
+| `host.ui.panel(panelId, payload)` | `UiPanelUpdate` |
 | `host.config.get(key)` / `.set(key, value)` | `host.config.*` |
 | `host.store.get(key)` / `.set(key, value)` | `host.storage.*` |
-| `host.log(level, msg)` + `.debug/.info/.warn/.error` | `host.log` |
+| `host.log(level, msg)` + `.debug/.info/.warn/.error` | `HostLog` |
 | `host.request(method, params)` | 任意方法（底层逃生口） |
 
 ### 预留（内核 M3/M4 接入后启用）
 
 ```js
-host.onPipeline('inbound', (message) => ({ action: 'pass' }));  // 必须 16ms 内返回
+host.onPipeline('Inbound', (message) => ({ action: 'pass' }));  // 必须 16ms 内返回
 host.onUiAction('my.button', (ctx) => ({ insertText: 'hi' }));   // 输入框工具条按钮
 ```
 
@@ -147,7 +147,7 @@ node sdk\node\xprpack.cjs --info dist\MyPlugin.xprplugin
 打包器会跳过以 `.` 开头的文件/目录和 `settings\`（运行期数据）。
 格式规范（384 字节头部布局、归档结构、路径规则）见 [docs/xprplugin-format.md](../../docs/xprplugin-format.md)。
 
-## 文件传输（host.file.*，权限 file.transfer）
+## 文件传输（host.file.*，权限 FileTransfer）
 
 ```js
 const svc = await host.file.service();        // { host, port, token, maxSize } 或 {}

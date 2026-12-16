@@ -9,7 +9,7 @@ const readline = require('node:readline');
 
 const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\n');
 
-const log = (message) => process.stderr.write(`[pingpong] ${message}\n`);
+const log = (message) => process.stderr.write(`[PingPong] ${message}\n`);
 
 let helloDone = false;
 
@@ -27,23 +27,23 @@ rl.on('line', (line) => {
     return;
   }
 
-  // 握手回执：内核对 plugin.hello 的应答
-  if (msg.method === 'host.welcome') {
+  // 握手回执：内核对 PluginHello 的应答
+  if (msg.method === 'HostWelcome') {
     helloDone = true;
     log(`已就绪（apiVersion=${msg.params.apiVersion}）`);
     return;
   }
 
   // 事件推送
-  if (msg.method === 'host.event') {
+  if (msg.method === 'HostEvent') {
     const { topic, payload } = msg.params;
 
-    if (topic === 'chat.message.inbound') {
+    if (topic === 'ChatMessageInbound') {
       const m = payload.message;
       if (!m || m.text !== '!ping') return;
 
       log(`收到 !ping，回复到 ${m.conversationId}`);
-      sendRequest('reply-1', 'chat.sendAsUser', {
+      sendRequest('reply-1', 'ChatSendAsUser', {
         conversationId: m.conversationId,
         text: 'pong',
       });
@@ -53,11 +53,11 @@ rl.on('line', (line) => {
 
   // 内核的请求（回包必须带同一个 id）
   if (msg.id !== undefined) {
-    if (msg.method === 'host.ping') {
+    if (msg.method === 'HostPing') {
       send({ jsonrpc: '2.0', id: msg.id, result: {} });
       return;
     }
-    if (msg.method === 'host.shutdown') {
+    if (msg.method === 'HostShutdown') {
       log('收到停止请求，退出');
       process.exit(0);
     }
@@ -70,9 +70,9 @@ rl.on('line', (line) => {
 });
 
 // 主动握手（必须在 readyTimeoutMs 内）
-sendRequest('hello', 'plugin.hello', {
+sendRequest('hello', 'PluginHello', {
   apiVersion: 1,
   pluginVersion: '1.0.0',
 });
 
-log('已启动，等待 host.welcome');
+log('已启动，等待 HostWelcome');
