@@ -75,7 +75,7 @@ host.once(topic, fn)
 host.off(topic, fn?)
 ```
 
-主题全集见 `third_party/tychat-protocol/docs/plugin-api.md` 第 2 节（13 个）。
+主题全集见 `https://github.com/TYChat-org/tychat-protocol/blob/main/docs/plugin-api.md` 第 2 节（13 个）。
 
 ### RPC（全部返回 Promise）
 
@@ -132,16 +132,16 @@ node sdk/node/selftest.cjs
 
 ```powershell
 # 打一个插件目录（输出 <目录名>.xprplugin）
-node sdk\node\xprpack.cjs path\to\plugin
+node xprpack.cjs path\to\plugin
 
 # 指定输出
-node sdk\node\xprpack.cjs path\to\plugin -o dist\MyPlugin.xprplugin
+node xprpack.cjs path\to\plugin -o dist\MyPlugin.xprplugin
 
 # 查看包头信息
-node sdk\node\xprpack.cjs --info dist\MyPlugin.xprplugin
+node xprpack.cjs --info dist\MyPlugin.xprplugin
 
 # 旧式未加密包（默认是加密的）
-node sdk\node\xprpack.cjs path\to\plugin -o dist\MyPlugin-plain.xprplugin --no-encrypt
+node xprpack.cjs path\to\plugin -o dist\MyPlugin-plain.xprplugin --no-encrypt
 ```
 
 `payload` 默认用 AES-256-CBC 加密（头部 `flags` bit1），普通压缩软件无法打开，只用于混淆。
@@ -151,7 +151,7 @@ payload SHA-256、清单 SHA-256 与 id。
 
 打包器会跳过以 `.` 开头的文件/目录和 `settings\`（运行期数据）。
 目录里有 `plugin.json` → 客户端包；只有 `server-plugin.json` → 服务端包（`flags` bit0=1）。
-格式规范（384 字节头部布局、加密、归档结构、路径规则）见 [tychat-protocol/docs/xprplugin-format.md](../../third_party/tychat-protocol/docs/xprplugin-format.md)。
+格式规范（384 字节头部布局、加密、归档结构、路径规则）见 [tychat-protocol/docs/xprplugin-format.md](https://github.com/TYChat-org/tychat-protocol/blob/main/docs/xprplugin-format.md)。
 
 ## 文件传输（host.file.*，权限 FileTransfer）
 
@@ -164,5 +164,4 @@ await host.file.upload(path);                 // 宿主代理上传 → { ok, me
 await host.file.download(fileId, savePath);   // 宿主代理下载 → { ok, savePath }
 ```
 
-协议与 HTTP/Range 细节见 `third_party/tychat-protocol/docs/file-transfer-contract.md`；示范插件见
-`examples/ExPlugin/TYChatFileTransfer/`。
+协议与 HTTP/Range 细节见 `https://github.com/TYChat-org/tychat-protocol/blob/main/docs/file-transfer-contract.md`；示范插件见 `TYChat-org/tychat-plugins` 仓（`file-transfer/client/`）。

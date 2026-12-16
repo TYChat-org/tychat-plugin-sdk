@@ -3,9 +3,9 @@
 TYChat 主程序只负责**聊天客户端**。服务端（Hub）等附加能力以**插件**形式安装到 `ExPlugin` 目录，由主程序在启动时扫描加载。
 
 > **本文的范围**：插件的**目录结构与清单字段**（`plugin.json`）。
-> 运行期契约（RPC 方法 / 事件 / 权限 / 槽位）见 [tychat-protocol/docs/plugin-api.md](../third_party/tychat-protocol/docs/plugin-api.md)；
+> 运行期契约（RPC 方法 / 事件 / 权限 / 槽位）见 [plugin-api.md](https://github.com/TYChat-org/tychat-protocol/blob/main/docs/plugin-api.md)；
 > 想直接写一个插件，看 [plugin-guide.md](plugin-guide.md)；
-> 内核设计与里程碑见 [plugin-kernel-v1.md](plugin-kernel-v1.md)。
+> 内核设计与里程碑见 [plugin-kernel-v1.md](https://github.com/TYChat-org/tychat-client/blob/main/docs/plugin-kernel-v1.md)。
 
 ---
 
@@ -94,7 +94,7 @@ TYChat 主程序只负责**聊天客户端**。服务端（Hub）等附加能力
 
 > v2 清单的**运行期能力**（RPC 方法、事件订阅、槽位、权限拦截）尚在开发中：
 > 目前内核只解析并登记声明，`subscriptions` / `permissions` 暂不生效。
-> 完整设计见 [plugin-kernel-v1.md](plugin-kernel-v1.md)。
+> 完整设计见 [plugin-kernel-v1.md](https://github.com/TYChat-org/tychat-client/blob/main/docs/plugin-kernel-v1.md)。
 
 ---
 
