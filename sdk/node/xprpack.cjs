@@ -65,6 +65,33 @@ function sha256(buf) {
   return crypto.createHash('sha256').update(buf).digest();
 }
 
+// ---------------------------------------------------------------------------
+// payload 加密（AES-256-CBC）
+//
+// 说明：这是「混淆级」保护——密钥内置于程序里，目的是让 .xprplugin 不能被
+// 普通压缩软件/文本工具直接打开看内容，而不是对抗逆向。格式见
+// docs/xprplugin-format.md。
+// ---------------------------------------------------------------------------
+
+const KEY_PHRASE = 'TYChat/XPRPLUG/v1/7f3a9c2e5b1d4f80';
+const AES_KEY = crypto.createHash('sha256').update(KEY_PHRASE, 'utf8').digest();
+const IV_LEN = 16;
+
+/** 加密：返回 IV(16) + AES-256-CBC(PKCS7) 密文 */
+function encryptPayload(plain) {
+  const iv = crypto.randomBytes(IV_LEN);
+  const cipher = crypto.createCipheriv('aes-256-cbc', AES_KEY, iv);
+  return Buffer.concat([iv, cipher.update(plain), cipher.final()]);
+}
+
+function decryptPayload(payload) {
+  if (payload.length < IV_LEN + 16) throw new Error('加密 payload 太短');
+  const iv = payload.subarray(0, IV_LEN);
+  const body = payload.subarray(IV_LEN);
+  const decipher = crypto.createDecipheriv('aes-256-cbc', AES_KEY, iv);
+  return Buffer.concat([decipher.update(body), decipher.final()]);
+}
+
 function fail(msg) {
   const err = new Error(msg);
   err.userError = true;
@@ -204,14 +231,16 @@ function pack(dir, opts = {}) {
   const archive = buildArchive(files);
   if (archive.length > 0xffffffff) fail('归档超过 4 GiB，超出 v1 支持');
 
-  const payload = zlib.deflateSync(archive, { level: 9 });
+  const compressed = zlib.deflateSync(archive, { level: 9 });
+  const encrypted = opts.encrypt !== false; // 默认加密；--no-encrypt 可打旧式明文包
+  const payload = encrypted ? encryptPayload(compressed) : compressed;
   const header = Buffer.alloc(HEADER_SIZE);
 
   MAGIC.copy(header, OFF.magic);
   header.writeUInt32LE(FORMAT_VERSION, OFF.formatVersion);
   header.writeUInt32LE(HEADER_SIZE, OFF.headerSize);
-  // flags bit0：0 = 客户端插件（plugin.json），1 = 服务端插件（server-plugin.json）
-  header.writeUInt32LE(isServer ? 1 : 0, OFF.flags);
+  // flags：bit0 服务端插件；bit1 payload 加密（AES-256-CBC）
+  header.writeUInt32LE((isServer ? 1 : 0) | (encrypted ? 2 : 0), OFF.flags);
   header.writeUInt32LE(archive.length, OFF.archiveSize);
   header.writeUInt32LE(HEADER_SIZE, OFF.payloadOffset);
   header.writeBigUInt64LE(BigInt(payload.length), OFF.payloadSize);
@@ -238,6 +267,7 @@ function pack(dir, opts = {}) {
     name,
     version,
     kind: isServer ? 'server' : 'client',
+    encrypted,
     fileCount: files.length,
     bytes: HEADER_SIZE + payload.length,
   };
@@ -286,6 +316,7 @@ function readHeader(file) {
     file,
     formatVersion: FORMAT_VERSION,
     kind: (h.readUInt32LE(OFF.flags) & 1) ? 'server' : 'client',
+    encrypted: (h.readUInt32LE(OFF.flags) & 2) !== 0,
     archiveSize: h.readUInt32LE(OFF.archiveSize),
     payloadSize,
     fileCount: h.readUInt32LE(OFF.fileCount),
@@ -305,7 +336,7 @@ function main() {
   const argv = process.argv.slice(2);
   if (argv.length === 0 || argv.includes('-h') || argv.includes('--help')) {
     console.log('用法：');
-    console.log('  node xprpack.cjs <插件目录> [-o out.xprplugin]');
+    console.log('  node xprpack.cjs <插件目录> [-o out.xprplugin] [--no-encrypt]');
     console.log('  node xprpack.cjs --info <file.xprplugin>');
     process.exit(argv.length === 0 ? 1 : 0);
   }
@@ -318,12 +349,13 @@ function main() {
 
   const dir = argv[0];
   let out = '';
+  const encrypt = !argv.includes('--no-encrypt');
   const oi = argv.indexOf('-o');
   if (oi >= 0) out = argv[oi + 1] || '';
 
-  const r = pack(dir, { out });
+  const r = pack(dir, { out, encrypt });
   console.log(`已生成：${r.out}`);
-  console.log(`  id=${r.id}  name=${r.name}  version=${r.version}  kind=${r.kind}`);
+  console.log(`  id=${r.id}  name=${r.name}  version=${r.version}  kind=${r.kind}  encrypted=${r.encrypted}`);
   console.log(`  文件 ${r.fileCount} 个，共 ${r.bytes} 字节`);
 }
 
@@ -336,4 +368,13 @@ if (require.main === module) {
   }
 }
 
-module.exports = { pack, readHeader, validateRelPath, crc32, HEADER_SIZE, FORMAT_VERSION };
+module.exports = {
+  pack,
+  readHeader,
+  validateRelPath,
+  crc32,
+  encryptPayload,
+  decryptPayload,
+  HEADER_SIZE,
+  FORMAT_VERSION,
+};
