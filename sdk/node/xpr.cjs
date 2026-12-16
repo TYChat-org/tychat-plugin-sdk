@@ -192,7 +192,7 @@ class Host {
 
   /**
    * 注册管道中间件（M4 内核接入后启用）。
-   * @param {'inbound'|'outbound'} stage
+   * @param {'Inbound'|'Outbound'} stage
    * @param {(message: object) => ({action: string, message?: object} | void)} fn
    */
   onPipeline(stage, fn) {
