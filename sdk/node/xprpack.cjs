@@ -151,22 +151,36 @@ function pack(dir, opts = {}) {
   const root = path.resolve(dir);
   if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) fail(`不是目录：${root}`);
 
-  const manifestPath = path.join(root, 'plugin.json');
-  if (!fs.existsSync(manifestPath)) fail(`缺少 plugin.json：${root}`);
+  // 清单：客户端插件用 plugin.json；服务端插件用 server-plugin.json（二选一）
+  const clientManifest = path.join(root, 'plugin.json');
+  const serverManifest = path.join(root, 'server-plugin.json');
+  let manifestPath = '';
+  let manifestFile = '';
+  let isServer = false;
+  if (fs.existsSync(clientManifest)) {
+    manifestPath = clientManifest;
+    manifestFile = 'plugin.json';
+  } else if (fs.existsSync(serverManifest)) {
+    manifestPath = serverManifest;
+    manifestFile = 'server-plugin.json';
+    isServer = true;
+  } else {
+    fail(`缺少 plugin.json 或 server-plugin.json：${root}`);
+  }
 
   const manifestBuf = fs.readFileSync(manifestPath);
   let manifest;
   try {
     manifest = JSON.parse(manifestBuf.toString('utf8'));
   } catch (e) {
-    fail(`plugin.json 不是合法 JSON：${e.message}`);
+    fail(`${manifestFile} 不是合法 JSON：${e.message}`);
   }
 
   const id = String(manifest.id || '').trim();
   const name = String(manifest.name || '').trim();
   const version = String(manifest.version || '').trim();
-  if (!isValidId(id)) fail(`plugin.json 的 id 非法：${JSON.stringify(id)}`);
-  if (!name) fail('plugin.json 缺少 name');
+  if (!isValidId(id)) fail(`${manifestFile} 的 id 非法：${JSON.stringify(id)}`);
+  if (!name) fail(`${manifestFile} 缺少 name`);
   for (const [k, v, max] of [
     ['pluginId', Buffer.byteLength(id, 'utf8'), 64],
     ['pluginName', Buffer.byteLength(name, 'utf8'), 64],
@@ -176,7 +190,7 @@ function pack(dir, opts = {}) {
   }
 
   const files = collectFiles(root);
-  if (!files.some((f) => f.rel === 'plugin.json')) fail('归档缺少 plugin.json');
+  if (!files.some((f) => f.rel === manifestFile)) fail(`归档缺少 ${manifestFile}`);
 
   // 校验目录冲突：不允许某条路径是另一条路径的前缀
   const relSet = new Set(files.map((f) => f.rel));
@@ -196,7 +210,8 @@ function pack(dir, opts = {}) {
   MAGIC.copy(header, OFF.magic);
   header.writeUInt32LE(FORMAT_VERSION, OFF.formatVersion);
   header.writeUInt32LE(HEADER_SIZE, OFF.headerSize);
-  header.writeUInt32LE(0, OFF.flags);
+  // flags bit0：0 = 客户端插件（plugin.json），1 = 服务端插件（server-plugin.json）
+  header.writeUInt32LE(isServer ? 1 : 0, OFF.flags);
   header.writeUInt32LE(archive.length, OFF.archiveSize);
   header.writeUInt32LE(HEADER_SIZE, OFF.payloadOffset);
   header.writeBigUInt64LE(BigInt(payload.length), OFF.payloadSize);
@@ -222,6 +237,7 @@ function pack(dir, opts = {}) {
     id,
     name,
     version,
+    kind: isServer ? 'server' : 'client',
     fileCount: files.length,
     bytes: HEADER_SIZE + payload.length,
   };
@@ -269,6 +285,7 @@ function readHeader(file) {
   return {
     file,
     formatVersion: FORMAT_VERSION,
+    kind: (h.readUInt32LE(OFF.flags) & 1) ? 'server' : 'client',
     archiveSize: h.readUInt32LE(OFF.archiveSize),
     payloadSize,
     fileCount: h.readUInt32LE(OFF.fileCount),
@@ -306,7 +323,7 @@ function main() {
 
   const r = pack(dir, { out });
   console.log(`已生成：${r.out}`);
-  console.log(`  id=${r.id}  name=${r.name}  version=${r.version}`);
+  console.log(`  id=${r.id}  name=${r.name}  version=${r.version}  kind=${r.kind}`);
   console.log(`  文件 ${r.fileCount} 个，共 ${r.bytes} 字节`);
 }
 
