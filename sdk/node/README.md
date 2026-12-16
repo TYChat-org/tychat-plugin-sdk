@@ -75,7 +75,7 @@ host.once(topic, fn)
 host.off(topic, fn?)
 ```
 
-主题全集见 `docs/plugin-api.md` 第 2 节（13 个）。
+主题全集见 `third_party/tychat-protocol/docs/plugin-api.md` 第 2 节（13 个）。
 
 ### RPC（全部返回 Promise）
 
@@ -151,7 +151,7 @@ payload SHA-256、清单 SHA-256 与 id。
 
 打包器会跳过以 `.` 开头的文件/目录和 `settings\`（运行期数据）。
 目录里有 `plugin.json` → 客户端包；只有 `server-plugin.json` → 服务端包（`flags` bit0=1）。
-格式规范（384 字节头部布局、加密、归档结构、路径规则）见 [docs/xprplugin-format.md](../../docs/xprplugin-format.md)。
+格式规范（384 字节头部布局、加密、归档结构、路径规则）见 [tychat-protocol/docs/xprplugin-format.md](../../third_party/tychat-protocol/docs/xprplugin-format.md)。
 
 ## 文件传输（host.file.*，权限 FileTransfer）
 
@@ -164,5 +164,5 @@ await host.file.upload(path);                 // 宿主代理上传 → { ok, me
 await host.file.download(fileId, savePath);   // 宿主代理下载 → { ok, savePath }
 ```
 
-协议与 HTTP/Range 细节见 `docs/file-transfer-contract.md`；示范插件见
+协议与 HTTP/Range 细节见 `third_party/tychat-protocol/docs/file-transfer-contract.md`；示范插件见
 `examples/ExPlugin/TYChatFileTransfer/`。

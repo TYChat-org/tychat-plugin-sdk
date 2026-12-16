@@ -2,7 +2,7 @@
 
 从零到一个能跑的插件，大约 5 分钟。
 
-> 本文是**操作指南**。契约细节（方法表 / 事件表 / 权限表）见 [plugin-api.md](plugin-api.md)，
+> 本文是**操作指南**。契约细节（方法表 / 事件表 / 权限表）见 [tychat-protocol/docs/plugin-api.md](../third_party/tychat-protocol/docs/plugin-api.md)，
 > 目录与清单规范见 [plugin.md](plugin.md)，内核设计见 [plugin-kernel-v1.md](plugin-kernel-v1.md)。
 
 ---
