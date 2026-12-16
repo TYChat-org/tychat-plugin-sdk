@@ -1,0 +1,322 @@
+#!/usr/bin/env node
+'use strict';
+
+/**
+ * xprpack —— 把插件目录打成 .xprplugin 单文件（格式见 docs/xprplugin-format.md）。
+ *
+ * 用法：
+ *   node xprpack.cjs <插件目录> [-o out.xprplugin]
+ *   node xprpack.cjs --info <file.xprplugin>
+ *
+ * 零依赖：只用 node 内置 fs / path / zlib / crypto。
+ */
+
+const fs = require('fs');
+const path = require('path');
+const zlib = require('zlib');
+const crypto = require('crypto');
+
+const MAGIC = Buffer.from('XPRPLUG\0', 'ascii');
+const ARCHIVE_MAGIC = Buffer.from('XARCH1\0\0', 'ascii');
+const HEADER_SIZE = 384;
+const FORMAT_VERSION = 1;
+const ARCHIVE_VERSION = 1;
+
+const OFF = {
+  magic: 0,
+  formatVersion: 8,
+  headerSize: 12,
+  flags: 16,
+  archiveSize: 20,
+  payloadOffset: 24,
+  payloadSize: 28,
+  payloadSha256: 36,
+  archiveVersion: 68,
+  pluginId: 72,
+  pluginName: 136,
+  pluginVersion: 200,
+  manifestSha256: 232,
+  fileCount: 264,
+  headerCrc32: 268,
+  reserved: 272,
+};
+
+// ---------------------------------------------------------------------------
+// 工具
+// ---------------------------------------------------------------------------
+
+let crcTable = null;
+
+function crc32(buf, start = 0, end = buf.length) {
+  if (!crcTable) {
+    crcTable = new Uint32Array(256);
+    for (let i = 0; i < 256; i++) {
+      let c = i;
+      for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      crcTable[i] = c >>> 0;
+    }
+  }
+  let c = 0xffffffff;
+  for (let i = start; i < end; i++) c = crcTable[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function sha256(buf) {
+  return crypto.createHash('sha256').update(buf).digest();
+}
+
+function fail(msg) {
+  const err = new Error(msg);
+  err.userError = true;
+  throw err;
+}
+
+/** 相对路径校验（与 C++ 读取方共用规则） */
+function validateRelPath(p) {
+  if (!p || p.length > 1024) fail(`路径为空或过长：${p}`);
+  if (p.startsWith('/') || p.includes('\\') || p.includes(':')) fail(`路径非法：${p}`);
+  for (const seg of p.split('/')) {
+    if (!seg || seg === '.' || seg === '..') fail(`路径含非法段：${p}`);
+  }
+}
+
+function isValidId(id) {
+  return typeof id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(id);
+}
+
+// ---------------------------------------------------------------------------
+// 打包
+// ---------------------------------------------------------------------------
+
+function collectFiles(root) {
+  /** @type {{rel:string, abs:string, data:Buffer}[]} */
+  const out = [];
+
+  const walk = (dir, relBase) => {
+    const names = fs.readdirSync(dir).sort();
+    for (const name of names) {
+      // 跳过隐藏文件/目录（.git、.backups …）和运行期数据 settings\
+      if (name.startsWith('.')) continue;
+      if (relBase === '' && name === 'settings') continue;
+
+      const abs = path.join(dir, name);
+      const rel = relBase ? `${relBase}/${name}` : name;
+      const st = fs.lstatSync(abs);
+
+      if (st.isSymbolicLink()) {
+        fail(`不支持符号链接：${rel}`);
+      } else if (st.isDirectory()) {
+        walk(abs, rel);
+      } else if (st.isFile()) {
+        validateRelPath(rel);
+        out.push({ rel, abs, data: fs.readFileSync(abs) });
+      }
+    }
+  };
+
+  walk(root, '');
+  return out;
+}
+
+function buildArchive(files) {
+  const parts = [];
+  parts.push(ARCHIVE_MAGIC);
+  const count = Buffer.alloc(4);
+  count.writeUInt32LE(files.length, 0);
+  parts.push(count);
+
+  for (const f of files) {
+    const pathBuf = Buffer.from(f.rel, 'utf8');
+    if (pathBuf.length > 1024) fail(`路径过长：${f.rel}`);
+
+    const len = Buffer.alloc(2);
+    len.writeUInt16LE(pathBuf.length, 0);
+    parts.push(len, pathBuf);
+
+    const size = Buffer.alloc(4);
+    size.writeUInt32LE(f.data.length, 0);
+    parts.push(size, f.data);
+  }
+
+  return Buffer.concat(parts);
+}
+
+/**
+ * 把插件目录打成 .xprplugin。
+ * @param {string} dir
+ * @param {{out?: string}} [opts]
+ * @returns {{out:string, id:string, name:string, version:string, fileCount:number, bytes:number}}
+ */
+function pack(dir, opts = {}) {
+  const root = path.resolve(dir);
+  if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) fail(`不是目录：${root}`);
+
+  const manifestPath = path.join(root, 'plugin.json');
+  if (!fs.existsSync(manifestPath)) fail(`缺少 plugin.json：${root}`);
+
+  const manifestBuf = fs.readFileSync(manifestPath);
+  let manifest;
+  try {
+    manifest = JSON.parse(manifestBuf.toString('utf8'));
+  } catch (e) {
+    fail(`plugin.json 不是合法 JSON：${e.message}`);
+  }
+
+  const id = String(manifest.id || '').trim();
+  const name = String(manifest.name || '').trim();
+  const version = String(manifest.version || '').trim();
+  if (!isValidId(id)) fail(`plugin.json 的 id 非法：${JSON.stringify(id)}`);
+  if (!name) fail('plugin.json 缺少 name');
+  for (const [k, v, max] of [
+    ['pluginId', Buffer.byteLength(id, 'utf8'), 64],
+    ['pluginName', Buffer.byteLength(name, 'utf8'), 64],
+    ['pluginVersion', Buffer.byteLength(version, 'utf8'), 32],
+  ]) {
+    if (v > max) fail(`${k} 超过 ${max} 字节：${v}`);
+  }
+
+  const files = collectFiles(root);
+  if (!files.some((f) => f.rel === 'plugin.json')) fail('归档缺少 plugin.json');
+
+  // 校验目录冲突：不允许某条路径是另一条路径的前缀
+  const relSet = new Set(files.map((f) => f.rel));
+  for (const f of files) {
+    const segs = f.rel.split('/');
+    for (let i = 1; i < segs.length; i++) {
+      if (relSet.has(segs.slice(0, i).join('/'))) fail(`路径冲突：${f.rel}`);
+    }
+  }
+
+  const archive = buildArchive(files);
+  if (archive.length > 0xffffffff) fail('归档超过 4 GiB，超出 v1 支持');
+
+  const payload = zlib.deflateSync(archive, { level: 9 });
+  const header = Buffer.alloc(HEADER_SIZE);
+
+  MAGIC.copy(header, OFF.magic);
+  header.writeUInt32LE(FORMAT_VERSION, OFF.formatVersion);
+  header.writeUInt32LE(HEADER_SIZE, OFF.headerSize);
+  header.writeUInt32LE(0, OFF.flags);
+  header.writeUInt32LE(archive.length, OFF.archiveSize);
+  header.writeUInt32LE(HEADER_SIZE, OFF.payloadOffset);
+  header.writeBigUInt64LE(BigInt(payload.length), OFF.payloadSize);
+  sha256(payload).copy(header, OFF.payloadSha256);
+  header.writeUInt32LE(ARCHIVE_VERSION, OFF.archiveVersion);
+
+  header.write(id, OFF.pluginId, 64, 'utf8');
+  header.write(name, OFF.pluginName, 64, 'utf8');
+  header.write(version, OFF.pluginVersion, 32, 'utf8');
+  sha256(manifestBuf).copy(header, OFF.manifestSha256);
+  header.writeUInt32LE(files.length, OFF.fileCount);
+
+  // CRC 覆盖 0..267（到 headerCrc32 之前）
+  header.writeUInt32LE(crc32(header, 0, OFF.headerCrc32), OFF.headerCrc32);
+
+  const outPath = path.resolve(opts.out || `${root}.xprplugin`);
+  const tmpPath = `${outPath}.tmp`;
+  fs.writeFileSync(tmpPath, Buffer.concat([header, payload]));
+  fs.renameSync(tmpPath, outPath);
+
+  return {
+    out: outPath,
+    id,
+    name,
+    version,
+    fileCount: files.length,
+    bytes: HEADER_SIZE + payload.length,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 读取（--info）
+// ---------------------------------------------------------------------------
+
+function readCString(buf, offset, size) {
+  const slice = buf.subarray(offset, offset + size);
+  const nul = slice.indexOf(0);
+  return slice.subarray(0, nul < 0 ? slice.length : nul).toString('utf8');
+}
+
+/**
+ * 读并校验一个 .xprplugin 的头部（不做完整解包）。
+ * @param {string} file
+ */
+function readHeader(file) {
+  const full = fs.readFileSync(file);
+  if (full.length < HEADER_SIZE) fail(`文件太小（${full.length} < ${HEADER_SIZE}）`);
+
+  const h = full.subarray(0, HEADER_SIZE);
+  if (!h.subarray(0, 8).equals(MAGIC)) fail('不是 .xprplugin 文件（magic 不符）');
+  if (h.readUInt32LE(OFF.formatVersion) !== FORMAT_VERSION) {
+    fail(`不支持的格式版本：${h.readUInt32LE(OFF.formatVersion)}`);
+  }
+  if (h.readUInt32LE(OFF.headerSize) !== HEADER_SIZE) fail('headerSize 不是 384');
+  if (h.readUInt32LE(OFF.payloadOffset) !== HEADER_SIZE) fail('payloadOffset 不是 384');
+
+  const wanted = h.readUInt32LE(OFF.headerCrc32);
+  const actual = crc32(h, 0, OFF.headerCrc32);
+  if (wanted !== actual) fail(`头部 CRC-32 不匹配（期望 ${wanted.toString(16)}，实际 ${actual.toString(16)}）`);
+
+  const payloadOffset = h.readUInt32LE(OFF.payloadOffset);
+  const payloadSize = Number(h.readBigUInt64LE(OFF.payloadSize));
+  if (payloadOffset + payloadSize > full.length) fail('payload 越界');
+
+  const payload = full.subarray(payloadOffset, payloadOffset + payloadSize);
+  if (!sha256(payload).equals(h.subarray(OFF.payloadSha256, OFF.payloadSha256 + 32))) {
+    fail('payload SHA-256 不匹配');
+  }
+
+  return {
+    file,
+    formatVersion: FORMAT_VERSION,
+    archiveSize: h.readUInt32LE(OFF.archiveSize),
+    payloadSize,
+    fileCount: h.readUInt32LE(OFF.fileCount),
+    id: readCString(h, OFF.pluginId, 64),
+    name: readCString(h, OFF.pluginName, 64),
+    version: readCString(h, OFF.pluginVersion, 32),
+    manifestSha256: h.subarray(OFF.manifestSha256, OFF.manifestSha256 + 32).toString('hex'),
+    payloadSha256: h.subarray(OFF.payloadSha256, OFF.payloadSha256 + 32).toString('hex'),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// CLI
+// ---------------------------------------------------------------------------
+
+function main() {
+  const argv = process.argv.slice(2);
+  if (argv.length === 0 || argv.includes('-h') || argv.includes('--help')) {
+    console.log('用法：');
+    console.log('  node xprpack.cjs <插件目录> [-o out.xprplugin]');
+    console.log('  node xprpack.cjs --info <file.xprplugin>');
+    process.exit(argv.length === 0 ? 1 : 0);
+  }
+
+  if (argv[0] === '--info') {
+    const info = readHeader(argv[1]);
+    console.log(JSON.stringify(info, null, 2));
+    return;
+  }
+
+  const dir = argv[0];
+  let out = '';
+  const oi = argv.indexOf('-o');
+  if (oi >= 0) out = argv[oi + 1] || '';
+
+  const r = pack(dir, { out });
+  console.log(`已生成：${r.out}`);
+  console.log(`  id=${r.id}  name=${r.name}  version=${r.version}`);
+  console.log(`  文件 ${r.fileCount} 个，共 ${r.bytes} 字节`);
+}
+
+if (require.main === module) {
+  try {
+    main();
+  } catch (e) {
+    console.error(e.userError ? `错误：${e.message}` : e.stack || e.message);
+    process.exit(1);
+  }
+}
+
+module.exports = { pack, readHeader, validateRelPath, crc32, HEADER_SIZE, FORMAT_VERSION };

@@ -125,3 +125,24 @@ node sdk/node/selftest.cjs
 ```
 
 不依赖主程序，注入内存流跑完整协议闭环（21 项断言）。
+
+## 打包成 .xprplugin
+
+插件目录可以直接打成一个单文件包分发：
+
+```powershell
+# 打一个插件目录（输出 <目录名>.xprplugin）
+node sdk\node\xprpack.cjs path\to\plugin
+
+# 指定输出
+node sdk\node\xprpack.cjs path\to\plugin -o dist\MyPlugin.xprplugin
+
+# 查看包头信息
+node sdk\node\xprpack.cjs --info dist\MyPlugin.xprplugin
+```
+
+主程序「插件」页 →「安装插件…」选 `.xprplugin` 即可安装：会校验头部 CRC-32、payload SHA-256、
+`plugin.json` 的 SHA-256 与 id，全部通过才落盘（解到 staging 后整体改名）。
+
+打包器会跳过以 `.` 开头的文件/目录和 `settings\`（运行期数据）。
+格式规范（384 字节头部布局、归档结构、路径规则）见 [docs/xprplugin-format.md](../../docs/xprplugin-format.md)。
