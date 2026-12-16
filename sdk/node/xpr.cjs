@@ -54,6 +54,12 @@ const Methods = {
   storageGet: 'host.storage.get',
   storageSet: 'host.storage.set',
   hostStop: 'host.stop',
+  fileService: 'host.file.service',
+  filePickOpen: 'host.file.pickOpen',
+  filePickSave: 'host.file.pickSave',
+  fileSendAsMessage: 'host.file.sendAsMessage',
+  fileUpload: 'host.file.upload',
+  fileDownload: 'host.file.download',
 
   // host → plugin
   hostWelcome: 'host.welcome',
@@ -304,6 +310,19 @@ class Host {
     };
 
     this.stop = () => this.request(Methods.hostStop, {});
+
+    // 文件传输宿主代理（权限 file.transfer，契约见 docs/file-transfer-contract.md）
+    this.file = {
+      service: () => this.request(Methods.fileService, {}),
+      pickOpen: () => this.request(Methods.filePickOpen, {}),
+      pickSave: (suggestedName) =>
+        this.request(Methods.filePickSave, { suggestedName: String(suggestedName ?? '') }),
+      sendAsMessage: (conversationId, file) =>
+        this.request(Methods.fileSendAsMessage, { conversationId, file }),
+      upload: (path) => this.request(Methods.fileUpload, { path }),
+      download: (fileId, savePath) =>
+        this.request(Methods.fileDownload, { fileId, savePath }),
+    };
   }
 
   // -------------------------------------------------------------------------

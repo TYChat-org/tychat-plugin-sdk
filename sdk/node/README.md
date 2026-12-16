@@ -146,3 +146,17 @@ node sdk\node\xprpack.cjs --info dist\MyPlugin.xprplugin
 
 打包器会跳过以 `.` 开头的文件/目录和 `settings\`（运行期数据）。
 格式规范（384 字节头部布局、归档结构、路径规则）见 [docs/xprplugin-format.md](../../docs/xprplugin-format.md)。
+
+## 文件传输（host.file.*，权限 file.transfer）
+
+```js
+const svc = await host.file.service();        // { host, port, token, maxSize } 或 {}
+const picked = await host.file.pickOpen();    // { path } 或 { cancelled: true }
+const saved = await host.file.pickSave('a.txt'); // { path } 或 { cancelled: true }
+await host.file.sendAsMessage(conversationId, meta); // → { id }
+await host.file.upload(path);                 // 宿主代理上传 → { ok, meta }
+await host.file.download(fileId, savePath);   // 宿主代理下载 → { ok, savePath }
+```
+
+协议与 HTTP/Range 细节见 `docs/file-transfer-contract.md`；示范插件见
+`examples/ExPlugin/TYChatFileTransfer/`。
