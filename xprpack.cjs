@@ -332,38 +332,141 @@ function readHeader(file) {
 // CLI
 // ---------------------------------------------------------------------------
 
-function main() {
-  const argv = process.argv.slice(2);
-  if (argv.length === 0 || argv.includes('-h') || argv.includes('--help')) {
-    console.log('用法：');
-    console.log('  node xprpack.cjs <插件目录> [-o out.xprplugin] [--no-encrypt]');
-    console.log('  node xprpack.cjs --info <file.xprplugin>');
-    process.exit(argv.length === 0 ? 1 : 0);
+let VERSION = '1.0.0';
+try {
+  VERSION = require('./package.json').version || VERSION;
+} catch {
+  /* 单独拷贝本文件运行时忽略 */
+}
+
+const HELP = `
+xprpack ${VERSION} —— TYChat .xprplugin 插件包打包工具（零依赖）
+
+用法：
+  node xprpack.cjs <插件目录> [-o <输出文件>] [--no-encrypt]
+      把插件目录打成 .xprplugin 单文件包
+  node xprpack.cjs --info <文件.xprplugin>
+      查看一个包的头信息（并校验头部 CRC 与 payload 哈希）
+  node xprpack.cjs --help | -h
+      显示本帮助
+  node xprpack.cjs --version | -v
+      显示版本
+
+选项：
+  -o, --out <文件>    输出文件路径；默认 <插件目录>.xprplugin（与目录同级）
+      --no-encrypt    不加密 payload（输出旧式明文包，兼容老读取方）
+                      默认加密：AES-256-CBC，属于混淆级保护
+  -h, --help          显示本帮助（退出码 0）
+  -v, --version       显示版本（退出码 0）
+
+插件类型（按清单自动识别）：
+  plugin.json          客户端插件  → 安装到  <TYChat>\\ExPlugin\\<id>\\
+  server-plugin.json   服务端插件  → 安装到  <TYChat>\\ExPlugin\\hub\\ServerExPlugin\\<id>\\
+  （两样都有时以 plugin.json 为准；都没有则报错）
+
+打包规则：
+  - 跳过以 '.' 开头的文件/目录（如 .git）与根目录的 settings\\（运行期数据）
+  - 头部记录 id / 名称 / 版本 / 文件数，以及 payload 与清单的 SHA-256、头部 CRC-32
+  - 打包后的 .xprplugin 用 TYChat-OfficialPlugins-Setup.exe 导入插件库，再安装到客户端或服务端
+  - 多个 .xprplugin 可打成 .zipx 插件集合（由安装管理器的「导出 .zipx 集合…」完成）
+
+示例：
+  node xprpack.cjs ..\\plugins\\PingPong
+  node xprpack.cjs D:\\dev\\MyPlugin -o D:\\release\\MyPlugin.xprplugin
+  node xprpack.cjs D:\\dev\\OldPlugin --no-encrypt
+  node xprpack.cjs --info D:\\release\\MyPlugin.xprplugin
+
+退出码：
+  0  成功
+  1  参数错误、打包失败或校验失败（错误信息输出到 stderr）
+`;
+
+function printHelp(stream) {
+  stream.write(HELP + '\n');
+}
+
+function parseArgs(argv) {
+  const o = { out: '', encrypt: true, info: '', help: false, version: false };
+  const positional = [];
+
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+
+    if (a === '-h' || a === '--help') { o.help = true; continue; }
+    if (a === '-v' || a === '--version') { o.version = true; continue; }
+    if (a === '--no-encrypt') { o.encrypt = false; continue; }
+
+    if (a === '--info') {
+      if (i + 1 >= argv.length) fail('--info 需要一个 .xprplugin 文件参数：--info <文件.xprplugin>');
+      o.info = argv[++i];
+      continue;
+    }
+    if (a.startsWith('--info=')) {
+      o.info = a.slice(7);
+      if (!o.info) fail('--info= 需要一个 .xprplugin 文件参数：--info=<文件.xprplugin>');
+      continue;
+    }
+
+    if (a === '-o' || a === '--out') {
+      if (i + 1 >= argv.length) fail(`${a} 需要一个输出文件路径：${a} <文件.xprplugin>`);
+      o.out = argv[++i];
+      continue;
+    }
+    if (a.startsWith('--out=')) {
+      o.out = a.slice(6);
+      if (!o.out) fail('--out= 需要一个输出文件路径：--out=<文件.xprplugin>');
+      continue;
+    }
+
+    if (a.startsWith('-')) fail(`未知选项：${a}（用 --help 查看用法）`);
+    positional.push(a);
   }
 
-  if (argv[0] === '--info') {
-    const info = readHeader(argv[1]);
+  return { ...o, positional };
+}
+
+function main() {
+  const argv = process.argv.slice(2);
+  if (argv.length === 0) {
+    printHelp(process.stderr);
+    process.exit(1);
+  }
+
+  const o = parseArgs(argv);
+  if (o.help) { printHelp(process.stdout); return; }
+  if (o.version) { console.log(VERSION); return; }
+
+  if (o.info) {
+    if (o.positional.length > 0) fail('--info 只接受一个文件参数：--info <文件.xprplugin>');
+    const info = readHeader(o.info);
     console.log(JSON.stringify(info, null, 2));
     return;
   }
 
-  const dir = argv[0];
-  let out = '';
-  const encrypt = !argv.includes('--no-encrypt');
-  const oi = argv.indexOf('-o');
-  if (oi >= 0) out = argv[oi + 1] || '';
+  if (o.positional.length === 0) fail('缺少 <插件目录> 参数（用 --help 查看用法）');
+  if (o.positional.length > 1) fail(`只能指定一个插件目录（收到 ${o.positional.length} 个参数）`);
 
-  const r = pack(dir, { out, encrypt });
-  console.log(`已生成：${r.out}`);
-  console.log(`  id=${r.id}  name=${r.name}  version=${r.version}  kind=${r.kind}  encrypted=${r.encrypted}`);
-  console.log(`  文件 ${r.fileCount} 个，共 ${r.bytes} 字节`);
+  const r = pack(o.positional[0], { out: o.out, encrypt: o.encrypt });
+  const kindText = r.kind === 'server' ? '服务端插件' : '客户端插件';
+  const targetText = r.kind === 'server'
+    ? 'ExPlugin\\hub\\ServerExPlugin\\<id>\\'
+    : 'ExPlugin\\<id>\\';
+
+  console.log(`✓ 已生成：${r.out}`);
+  console.log(`  插件    : ${r.name}（id=${r.id}，版本 ${r.version || '—'}）`);
+  console.log(`  类型    : ${kindText}（安装到 ${targetText}）`);
+  console.log(`  加密    : ${r.encrypted ? '是（AES-256-CBC）' : '否（--no-encrypt）'}`);
+  console.log(`  文件数  : ${r.fileCount}`);
+  console.log(`  大小    : ${r.bytes} 字节`);
+  console.log('  下一步  : 用 TYChat-OfficialPlugins-Setup.exe 导入插件库，再安装到客户端 / 服务端');
 }
 
 if (require.main === module) {
   try {
     main();
   } catch (e) {
-    console.error(e.userError ? `错误：${e.message}` : e.stack || e.message);
+    console.error(e.userError ? `xprpack: 错误：${e.message}` : e.stack || e.message);
+    if (e.userError) console.error('提示：用 --help 查看用法');
     process.exit(1);
   }
 }

@@ -144,6 +144,8 @@ node xprpack.cjs --info dist\MyPlugin.xprplugin
 node xprpack.cjs path\to\plugin -o dist\MyPlugin-plain.xprplugin --no-encrypt
 ```
 
+完整帮助：`node xprpack.cjs --help`（版本：`--version`）。`-o` 与 `--out` 等价，也支持 `--out=<文件>`。
+
 `payload` 默认用 AES-256-CBC 加密（头部 `flags` bit1），普通压缩软件无法打开，只用于混淆。
 打好的 `.xprplugin` 用 **TYChat-OfficialPlugins-Setup.exe** 导入：点「导入 .xprplugin…」解到插件库
 `PluginLibrary\<id>\`（明文），再按类型「安装到客户端 / 服务端」。导入时会校验头部 CRC-32、
