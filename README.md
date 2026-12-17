@@ -142,6 +142,9 @@ node xprpack.cjs --info dist\MyPlugin.xprplugin
 
 # 旧式未加密包（默认是加密的）
 node xprpack.cjs path\to\plugin -o dist\MyPlugin-plain.xprplugin --no-encrypt
+
+# 监视插件目录，改动后自动重新打包（开发者模式，Ctrl+C 退出）
+node xprpack.cjs path\to\plugin --watch
 ```
 
 完整帮助：`node xprpack.cjs --help`（版本：`--version`）。`-o` 与 `--out` 等价，也支持 `--out=<文件>`。

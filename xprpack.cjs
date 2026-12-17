@@ -345,6 +345,8 @@ xprpack ${VERSION} —— TYChat .xprplugin 插件包打包工具（零依赖）
 用法：
   node xprpack.cjs <插件目录> [-o <输出文件>] [--no-encrypt]
       把插件目录打成 .xprplugin 单文件包
+  node xprpack.cjs <插件目录> --watch [-o <输出文件>] [--no-encrypt]
+      监视插件目录，改动后自动重新打包（Ctrl+C 退出）
   node xprpack.cjs --info <文件.xprplugin>
       查看一个包的头信息（并校验头部 CRC 与 payload 哈希）
   node xprpack.cjs --help | -h
@@ -356,6 +358,7 @@ xprpack ${VERSION} —— TYChat .xprplugin 插件包打包工具（零依赖）
   -o, --out <文件>    输出文件路径；默认 <插件目录>.xprplugin（与目录同级）
       --no-encrypt    不加密 payload（输出旧式明文包，兼容老读取方）
                       默认加密：AES-256-CBC，属于混淆级保护
+  -w, --watch         监视插件目录，改动后自动重新打包（开发者模式，Ctrl+C 退出）
   -h, --help          显示本帮助（退出码 0）
   -v, --version       显示版本（退出码 0）
 
@@ -374,6 +377,7 @@ xprpack ${VERSION} —— TYChat .xprplugin 插件包打包工具（零依赖）
   node xprpack.cjs ..\\plugins\\PingPong
   node xprpack.cjs D:\\dev\\MyPlugin -o D:\\release\\MyPlugin.xprplugin
   node xprpack.cjs D:\\dev\\OldPlugin --no-encrypt
+  node xprpack.cjs D:\\dev\\MyPlugin --watch
   node xprpack.cjs --info D:\\release\\MyPlugin.xprplugin
 
 退出码：
@@ -386,7 +390,7 @@ function printHelp(stream) {
 }
 
 function parseArgs(argv) {
-  const o = { out: '', encrypt: true, info: '', help: false, version: false };
+  const o = { out: '', encrypt: true, info: '', help: false, version: false, watch: false };
   const positional = [];
 
   for (let i = 0; i < argv.length; i++) {
@@ -395,6 +399,7 @@ function parseArgs(argv) {
     if (a === '-h' || a === '--help') { o.help = true; continue; }
     if (a === '-v' || a === '--version') { o.version = true; continue; }
     if (a === '--no-encrypt') { o.encrypt = false; continue; }
+    if (a === '-w' || a === '--watch') { o.watch = true; continue; }
 
     if (a === '--info') {
       if (i + 1 >= argv.length) fail('--info 需要一个 .xprplugin 文件参数：--info <文件.xprplugin>');
@@ -425,6 +430,64 @@ function parseArgs(argv) {
   return { ...o, positional };
 }
 
+// ---------------------------------------------------------------------------
+// --watch：监视插件目录，变化后自动重新打包（开发者模式）
+// ---------------------------------------------------------------------------
+
+function watchMode(dir, opts) {
+  const root = path.resolve(dir);
+  if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) fail(`不是目录：${root}`);
+
+  const outPath = opts.out ? path.resolve(opts.out) : `${root}.xprplugin`;
+  let timer = null;
+  let lastError = '';
+
+  const build = () => {
+    try {
+      const r = pack(root, { out: opts.out, encrypt: opts.encrypt });
+      console.log(
+        `[${new Date().toLocaleTimeString()}] ✓ 已重新打包：${r.out}（${r.fileCount} 个文件，${r.bytes} 字节）`,
+      );
+      lastError = '';
+    } catch (e) {
+      const msg = e.userError ? e.message : e.stack || e.message;
+      if (msg !== lastError) console.error(`[${new Date().toLocaleTimeString()}] 打包失败：${msg}`);
+      lastError = msg;
+    }
+  };
+
+  build();
+  console.log(`正在监视：${root}（改动后自动重新打包；Ctrl+C 退出）`);
+
+  let watcher;
+  try {
+    watcher = fs.watch(root, { recursive: true }, (eventType, filename) => {
+      if (filename) {
+        const rel = String(filename).replace(/\\/g, '/');
+        const segs = rel.split('/');
+        // 与打包规则一致：忽略隐藏文件/目录、根目录 settings\；另外忽略输出文件自身
+        if (segs.some((s) => s.startsWith('.'))) return;
+        if (rel === 'settings' || rel.startsWith('settings/')) return;
+        const full = path.resolve(root, rel);
+        if (full === outPath || full === `${outPath}.tmp`) return;
+      }
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(build, 300);
+    });
+  } catch (e) {
+    fail(`无法监视目录：${e.message}`);
+  }
+
+  watcher.on('error', (err) => console.error(`监视出错：${err.message}`));
+
+  const stop = () => {
+    try { watcher.close(); } catch { /* ignore */ }
+    process.exit(0);
+  };
+  process.on('SIGINT', stop);
+  process.on('SIGTERM', stop);
+}
+
 function main() {
   const argv = process.argv.slice(2);
   if (argv.length === 0) {
@@ -435,6 +498,13 @@ function main() {
   const o = parseArgs(argv);
   if (o.help) { printHelp(process.stdout); return; }
   if (o.version) { console.log(VERSION); return; }
+
+  if (o.watch) {
+    if (o.info) fail('--watch 不能与 --info 同时使用');
+    if (o.positional.length !== 1) fail('--watch 需要一个 <插件目录> 参数（只能一个）');
+    watchMode(o.positional[0], { out: o.out, encrypt: o.encrypt });
+    return;
+  }
 
   if (o.info) {
     if (o.positional.length > 0) fail('--info 只接受一个文件参数：--info <文件.xprplugin>');
