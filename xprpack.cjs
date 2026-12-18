@@ -22,6 +22,12 @@ const HEADER_SIZE = 384;
 const FORMAT_VERSION = 1;
 const ARCHIVE_VERSION = 1;
 
+// 与 docs/xprplugin-format.md 的输入上限一致（打包器不得产出超限的包）
+const MAX_PAYLOAD_BYTES = 256 * 1024 * 1024;
+const MAX_ARCHIVE_BYTES = 256 * 1024 * 1024;
+const MAX_FILE_COUNT = 20000;
+const MAX_SINGLE_FILE_BYTES = 128 * 1024 * 1024;
+
 const OFF = {
   magic: 0,
   formatVersion: 8,
@@ -98,12 +104,25 @@ function fail(msg) {
   throw err;
 }
 
-/** 相对路径校验（与 C++ 读取方共用规则） */
+const RESERVED_DEVICE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+
+/** 单段路径校验：空段/点段、Windows 尾随点或空格、非法字符、保留设备名 */
+function isValidPathSegment(seg) {
+  if (!seg || seg === '.' || seg === '..') return false;
+  if (seg.endsWith('.') || seg.endsWith(' ')) return false;
+  if (/[<>:"|?*\u0000-\u001f]/.test(seg)) return false;
+  const base = seg.split('.')[0].replace(/[ .]+$/g, '');
+  if (RESERVED_DEVICE.test(base)) return false;
+  return true;
+}
+
+/** 相对路径校验（与 C++ / C# 读取方共用规则；大小写折叠去重由调用方按 key 完成） */
 function validateRelPath(p) {
-  if (!p || p.length > 1024) fail(`路径为空或过长：${p}`);
+  if (!p || Buffer.byteLength(p, 'utf8') > 1024) fail(`路径为空或过长：${p}`);
+  if (typeof p.isWellFormed === 'function' && !p.isWellFormed()) fail(`路径不是合法 UTF-8：${p}`);
   if (p.startsWith('/') || p.includes('\\') || p.includes(':')) fail(`路径非法：${p}`);
   for (const seg of p.split('/')) {
-    if (!seg || seg === '.' || seg === '..') fail(`路径含非法段：${p}`);
+    if (!isValidPathSegment(seg)) fail(`路径含非法段：${p}`);
   }
 }
 
@@ -136,6 +155,8 @@ function collectFiles(root) {
         walk(abs, rel);
       } else if (st.isFile()) {
         validateRelPath(rel);
+        if (st.size > MAX_SINGLE_FILE_BYTES) fail(`单个文件超过上限（128 MiB）：${rel}`);
+        if (out.length >= MAX_FILE_COUNT) fail(`文件数超过上限（${MAX_FILE_COUNT}）`);
         out.push({ rel, abs, data: fs.readFileSync(abs) });
       }
     }
@@ -219,21 +240,32 @@ function pack(dir, opts = {}) {
   const files = collectFiles(root);
   if (!files.some((f) => f.rel === manifestFile)) fail(`归档缺少 ${manifestFile}`);
 
-  // 校验目录冲突：不允许某条路径是另一条路径的前缀
-  const relSet = new Set(files.map((f) => f.rel));
+  // 校验重名与目录冲突：按大小写折叠（不区分大小写）比较，
+  // 避免 Windows 上 plugin.json / PLUGIN.JSON 被当成两个条目
+  const relKeys = new Map();
+  for (const f of files) {
+    const key = f.rel.toLowerCase();
+    if (relKeys.has(key)) fail(`路径重复（大小写不敏感）：${f.rel}`);
+    relKeys.set(key, f.rel);
+  }
   for (const f of files) {
     const segs = f.rel.split('/');
     for (let i = 1; i < segs.length; i++) {
-      if (relSet.has(segs.slice(0, i).join('/'))) fail(`路径冲突：${f.rel}`);
+      if (relKeys.has(segs.slice(0, i).join('/').toLowerCase())) fail(`路径冲突：${f.rel}`);
     }
   }
 
   const archive = buildArchive(files);
-  if (archive.length > 0xffffffff) fail('归档超过 4 GiB，超出 v1 支持');
+  if (archive.length > MAX_ARCHIVE_BYTES) {
+    fail(`归档超过上限（${MAX_ARCHIVE_BYTES / 1024 / 1024} MiB）：${archive.length}`);
+  }
 
   const compressed = zlib.deflateSync(archive, { level: 9 });
   const encrypted = opts.encrypt !== false; // 默认加密；--no-encrypt 可打旧式明文包
   const payload = encrypted ? encryptPayload(compressed) : compressed;
+  if (payload.length > MAX_PAYLOAD_BYTES) {
+    fail(`payload 超过上限（${MAX_PAYLOAD_BYTES / 1024 / 1024} MiB）：${payload.length}`);
+  }
   const header = Buffer.alloc(HEADER_SIZE);
 
   MAGIC.copy(header, OFF.magic);
@@ -305,7 +337,16 @@ function readHeader(file) {
 
   const payloadOffset = h.readUInt32LE(OFF.payloadOffset);
   const payloadSize = Number(h.readBigUInt64LE(OFF.payloadSize));
+  if (payloadSize > MAX_PAYLOAD_BYTES) {
+    fail(`payloadSize 超过上限（${MAX_PAYLOAD_BYTES / 1024 / 1024} MiB）：${payloadSize}`);
+  }
   if (payloadOffset + payloadSize > full.length) fail('payload 越界');
+  const archiveSize = h.readUInt32LE(OFF.archiveSize);
+  if (archiveSize > MAX_ARCHIVE_BYTES) {
+    fail(`archiveSize 超过上限（${MAX_ARCHIVE_BYTES / 1024 / 1024} MiB）：${archiveSize}`);
+  }
+  const fileCount = h.readUInt32LE(OFF.fileCount);
+  if (fileCount > MAX_FILE_COUNT) fail(`fileCount 超过上限（${MAX_FILE_COUNT}）：${fileCount}`);
 
   const payload = full.subarray(payloadOffset, payloadOffset + payloadSize);
   if (!sha256(payload).equals(h.subarray(OFF.payloadSha256, OFF.payloadSha256 + 32))) {
@@ -317,9 +358,9 @@ function readHeader(file) {
     formatVersion: FORMAT_VERSION,
     kind: (h.readUInt32LE(OFF.flags) & 1) ? 'server' : 'client',
     encrypted: (h.readUInt32LE(OFF.flags) & 2) !== 0,
-    archiveSize: h.readUInt32LE(OFF.archiveSize),
+    archiveSize,
     payloadSize,
-    fileCount: h.readUInt32LE(OFF.fileCount),
+    fileCount,
     id: readCString(h, OFF.pluginId, 64),
     name: readCString(h, OFF.pluginName, 64),
     version: readCString(h, OFF.pluginVersion, 32),
@@ -548,6 +589,11 @@ module.exports = {
   crc32,
   encryptPayload,
   decryptPayload,
+  isValidPathSegment,
   HEADER_SIZE,
   FORMAT_VERSION,
+  MAX_PAYLOAD_BYTES,
+  MAX_ARCHIVE_BYTES,
+  MAX_FILE_COUNT,
+  MAX_SINGLE_FILE_BYTES,
 };
