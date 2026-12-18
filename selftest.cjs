@@ -240,6 +240,53 @@ async function main() {
       '管道 handler 的返回值被回传');
   }
 
+  // 11a. HostUiAction 请求：onUiAction 按 actionId 匹配并回传 { insertText }
+  {
+    const h = harness();
+    h.host.onUiAction('say-hi', (params) => ({ insertText: `@${params.slot || 'x'}` }));
+    h.feed({
+      jsonrpc: '2.0',
+      id: 111,
+      method: 'HostUiAction',
+      params: { slot: 'TabsRight', actionId: 'say-hi' },
+    });
+    const ok = await h.waitFor((r) => r.some((m) => m.id === 111 && m.result !== undefined));
+    const resp = h.received.find((m) => m.id === 111);
+    check(ok && resp && resp.result.insertText === '@TabsRight',
+      'HostUiAction handler 返回值被回传');
+
+    h.feed({
+      jsonrpc: '2.0',
+      id: 112,
+      method: 'HostUiAction',
+      params: { slot: 'TabsRight', actionId: 'other' },
+    });
+    const ok2 = await h.waitFor((r) => r.some((m) => m.id === 112 && m.result !== undefined));
+    const resp2 = h.received.find((m) => m.id === 112);
+    check(ok2 && resp2 && resp2.result && Object.keys(resp2.result).length === 0,
+      '未知 actionId 回空对象');
+  }
+
+  // 11b. HostPanelPull 请求：onPanelPull 收到 panelId 并回 {}
+  {
+    const h = harness();
+    let got = null;
+    h.host.onPanelPull((params) => {
+      got = params;
+    });
+    h.feed({
+      jsonrpc: '2.0',
+      id: 113,
+      method: 'HostPanelPull',
+      params: { panelId: 'p1' },
+    });
+    const ok = await h.waitFor((r) => r.some((m) => m.id === 113 && m.result !== undefined));
+    const resp = h.received.find((m) => m.id === 113);
+    check(ok && resp && resp.result && Object.keys(resp.result).length === 0,
+      'HostPanelPull 请求有回包');
+    check(got && got.panelId === 'p1', 'onPanelPull 收到 panelId');
+  }
+
   // 12. 非 JSON 行容错
   {
     const h = harness();

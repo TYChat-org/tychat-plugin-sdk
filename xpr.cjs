@@ -206,13 +206,26 @@ class Host {
     return this;
   }
 
-  /** 注册 UI 按钮回调（M3 内核接入后启用） */
+  /** 注册 UI 动作回调（宿主发 HostUiAction 请求时按 actionId 匹配） */
   onUiAction(actionId, fn) {
     if (typeof fn !== 'function') return this;
     const prev = this._requestHandlers.get(Methods.hostUiAction);
     this._requestHandlers.set(Methods.hostUiAction, (params) => {
       if (params.actionId !== actionId) return prev ? prev(params) : {};
       return fn(params) || {};
+    });
+    return this;
+  }
+
+  /**
+   * 注册面板首次可见时的拉取回调（宿主发 HostPanelPull 请求，params {panelId}）。
+   * 回调里随后用 UiPanelUpdate（host.ui.panel(panelId, payload)）推送数据；返回值忽略。
+   */
+  onPanelPull(fn) {
+    if (typeof fn !== 'function') return this;
+    this._requestHandlers.set(Methods.hostPanelPull, (params) => {
+      fn(params);
+      return {};
     });
     return this;
   }
