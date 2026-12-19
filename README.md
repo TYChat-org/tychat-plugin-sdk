@@ -184,3 +184,12 @@ node sdk/xpr-sim.cjs <插件目录> \
 - 收到 `PluginHello` 后回 `HostWelcome`；应答 `HostLog` / `HostConfig*` / `HostStorage*`（内存态）、打印 `HostNotify` / `UiPanelUpdate` 等。
 - 其它请求回 `-32601`；不实现业务发送。
 - 纯逻辑自测：`node --test --test-isolation=none sdk/xpr-sim.test.cjs`。
+
+## 打包签名（Ed25519）
+
+```bash
+node sdk/xprpack.cjs <插件目录> --sign <Ed25519私钥.pem>   # PKCS#8 PEM；可配 --watch
+node sdk/xprpack.cjs --verify <文件.xprplugin>            # 签名有效退出 0；无效或未签名退出 1
+```
+
+签名写入 `.xprplugin` 头的 `reserved` 区（布局与签名输入见 `protocol/docs/xprplugin-format.md` §1.1）。

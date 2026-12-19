@@ -47,6 +47,22 @@ const OFF = {
   reserved: 272,
 };
 
+// ---- reserved 区（112 字节）的发布者签名扩展（xprplugin-format.md §1.1）----
+// relative 0..3   magic "XSIG"（未签名时整区全 0）
+// relative 4      alg（1 = Ed25519）
+// relative 8..39  publisherKey（Ed25519 raw 32 字节）
+// relative 40..103 signature（64 字节）
+// 签名输入 = 整个文件字节，但 reserved 112 字节清零；验证时同样清零后验签。
+const SIG_MAGIC = Buffer.from('XSIG', 'ascii');
+const SIG_ALG_ED25519 = 1;
+const SIG = {
+  magic: OFF.reserved,
+  alg: OFF.reserved + 4,
+  publicKey: OFF.reserved + 8,
+  signature: OFF.reserved + 40,
+  size: 112,
+};
+
 // ---------------------------------------------------------------------------
 // 工具
 // ---------------------------------------------------------------------------
@@ -369,6 +385,96 @@ function readHeader(file) {
   };
 }
 
+/**
+ * 给 .xprplugin 写入 Ed25519 发布者签名（reserved 区）；
+ * @param {string} file .xprplugin 路径
+ * @param {string} privateKeyPem Ed25519 私钥（PKCS#8 PEM）
+ */
+function signPackageFile(file, privateKeyPem) {
+  const buf = fs.readFileSync(file);
+  if (buf.length < HEADER_SIZE) fail(`文件太小（${buf.length} < ${HEADER_SIZE}）`);
+  if (!buf.subarray(0, 8).equals(MAGIC)) fail('不是 .xprplugin 文件（magic 不符）');
+
+  let priv;
+  try {
+    priv = crypto.createPrivateKey(privateKeyPem);
+  } catch (e) {
+    fail(`无法读取 Ed25519 私钥：${e.message}`);
+  }
+  let pubDer;
+  try {
+    pubDer = crypto.createPublicKey(priv).export({ type: 'spki', format: 'der' });
+  } catch (e) {
+    fail(`私钥不是 Ed25519（PKCS#8 PEM 需要）：${e.message}`);
+  }
+  if (!pubDer || pubDer.length < 32) fail('不支持的私钥：需要 Ed25519 私钥（PKCS#8 PEM）');
+  const rawPub = pubDer.subarray(pubDer.length - 32);
+
+  // 签名输入：整个文件字节，但 reserved 112 字节清零
+  buf.fill(0, OFF.reserved, OFF.reserved + SIG.size);
+  let sig;
+  try {
+    sig = crypto.sign(null, buf, priv);
+  } catch (e) {
+    fail(`签名失败（需要 Ed25519 私钥）：${e.message}`);
+  }
+  if (!sig || sig.length !== 64) fail('签名失败：Ed25519 签名应为 64 字节');
+  SIG_MAGIC.copy(buf, SIG.magic);
+  buf[SIG.alg] = SIG_ALG_ED25519;
+  rawPub.copy(buf, SIG.publicKey);
+  sig.copy(buf, SIG.signature);
+
+  const tmp = `${file}.tmp`;
+  fs.writeFileSync(tmp, buf);
+  fs.renameSync(tmp, file);
+
+  const keyId = crypto.createHash('sha256').update(rawPub).digest('hex').slice(0, 16);
+  return {
+    alg: 'Ed25519',
+    keyId,
+    publicKey: rawPub.toString('hex'),
+    signature: sig.toString('hex'),
+  };
+}
+
+/**
+ * 验证 .xprplugin 的发布者签名（不修改文件）。
+ * @returns {{signed:boolean, valid:boolean, alg?:string, publicKey?:string, keyId?:string, reason?:string}}
+ */
+function verifyPackageSignature(file) {
+  const buf = fs.readFileSync(file);
+  if (buf.length < HEADER_SIZE) return { signed: false, valid: false, reason: '文件太小' };
+  if (!buf.subarray(SIG.magic, SIG.magic + 4).equals(SIG_MAGIC)) {
+    return { signed: false, valid: false, reason: '未签名（reserved 区没有 XSIG）' };
+  }
+  const alg = buf[SIG.alg];
+  if (alg !== SIG_ALG_ED25519) {
+    return { signed: true, valid: false, reason: `不支持的签名算法：${alg}` };
+  }
+  const rawPub = Buffer.from(buf.subarray(SIG.publicKey, SIG.publicKey + 32));
+  const sig = Buffer.from(buf.subarray(SIG.signature, SIG.signature + 64));
+  const unsigned = Buffer.from(buf);
+  unsigned.fill(0, OFF.reserved, OFF.reserved + SIG.size);
+  // Ed25519 SPKI DER = 12 字节固定前缀 + 32 字节 raw 公钥
+  const spki = Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), rawPub]);
+  let ok = false;
+  try {
+    const key = crypto.createPublicKey({ key: spki, format: 'der', type: 'spki' });
+    ok = crypto.verify(null, unsigned, key, sig);
+  } catch {
+    ok = false;
+  }
+  const keyId = crypto.createHash('sha256').update(rawPub).digest('hex').slice(0, 16);
+  return {
+    signed: true,
+    valid: ok,
+    alg: 'Ed25519',
+    publicKey: rawPub.toString('hex'),
+    keyId,
+    ...(ok ? {} : { reason: '签名验证失败（包内容被改动，或不是该发布者签发的）' }),
+  };
+}
+
 // ---------------------------------------------------------------------------
 // CLI
 // ---------------------------------------------------------------------------
@@ -390,6 +496,10 @@ xprpack ${VERSION} —— TYChat .xprplugin 插件包打包工具（零依赖）
       监视插件目录，改动后自动重新打包（Ctrl+C 退出）
   node xprpack.cjs --info <文件.xprplugin>
       查看一个包的头信息（并校验头部 CRC 与 payload 哈希）
+  node xprpack.cjs <插件目录> --sign <私钥.pem> [-o <文件>]
+      打包后用 Ed25519 私钥给包签名（签名写入 reserved 区）
+  node xprpack.cjs --verify <文件.xprplugin>
+      验证发布者签名（有效退出 0；无效或未签名退出 1）
   node xprpack.cjs --help | -h
       显示本帮助
   node xprpack.cjs --version | -v
@@ -399,6 +509,8 @@ xprpack ${VERSION} —— TYChat .xprplugin 插件包打包工具（零依赖）
   -o, --out <文件>    输出文件路径；默认 <插件目录>.xprplugin（与目录同级）
       --no-encrypt    不加密 payload（输出旧式明文包，兼容老读取方）
                       默认加密：AES-256-CBC，属于混淆级保护
+      --sign <pem>    打包后签名：Ed25519 私钥（PKCS#8 PEM）
+      --verify <file> 仅验证签名：有效退出 0；无效/未签名退出 1
   -w, --watch         监视插件目录，改动后自动重新打包（开发者模式，Ctrl+C 退出）
   -h, --help          显示本帮助（退出码 0）
   -v, --version       显示版本（退出码 0）
@@ -431,7 +543,7 @@ function printHelp(stream) {
 }
 
 function parseArgs(argv) {
-  const o = { out: '', encrypt: true, info: '', help: false, version: false, watch: false };
+  const o = { out: '', encrypt: true, info: '', help: false, version: false, watch: false, sign: '', verify: '' };
   const positional = [];
 
   for (let i = 0; i < argv.length; i++) {
@@ -450,6 +562,28 @@ function parseArgs(argv) {
     if (a.startsWith('--info=')) {
       o.info = a.slice(7);
       if (!o.info) fail('--info= 需要一个 .xprplugin 文件参数：--info=<文件.xprplugin>');
+      continue;
+    }
+
+    if (a === '--verify') {
+      if (i + 1 >= argv.length) fail('--verify 需要一个 .xprplugin 文件参数：--verify <文件.xprplugin>');
+      o.verify = argv[++i];
+      continue;
+    }
+    if (a.startsWith('--verify=')) {
+      o.verify = a.slice(9);
+      if (!o.verify) fail('--verify= 需要一个 .xprplugin 文件参数：--verify=<文件.xprplugin>');
+      continue;
+    }
+
+    if (a === '--sign') {
+      if (i + 1 >= argv.length) fail('--sign 需要一个 Ed25519 私钥 PEM 文件参数：--sign <私钥.pem>');
+      o.sign = argv[++i];
+      continue;
+    }
+    if (a.startsWith('--sign=')) {
+      o.sign = a.slice(7);
+      if (!o.sign) fail('--sign= 需要一个 Ed25519 私钥 PEM 文件参数：--sign=<私钥.pem>');
       continue;
     }
 
@@ -486,6 +620,7 @@ function watchMode(dir, opts) {
   const build = () => {
     try {
       const r = pack(root, { out: opts.out, encrypt: opts.encrypt });
+      if (opts.sign) signPackageFile(r.out, fs.readFileSync(opts.sign, 'utf8'));
       console.log(
         `[${new Date().toLocaleTimeString()}] ✓ 已重新打包：${r.out}（${r.fileCount} 个文件，${r.bytes} 字节）`,
       );
@@ -540,10 +675,22 @@ function main() {
   if (o.help) { printHelp(process.stdout); return; }
   if (o.version) { console.log(VERSION); return; }
 
+  if (o.verify) {
+    if (o.watch || o.info || o.positional.length > 0) {
+      fail('--verify 不接受插件目录或 --watch/--info');
+    }
+    const r = verifyPackageSignature(o.verify);
+    if (!r.signed) fail(`未签名（无法验证发布者）：${o.verify}（${r.reason || ''}）`);
+    if (!r.valid) fail(`签名无效：${o.verify}（${r.reason || ''}）`);
+    console.log(`✓ 签名有效：${r.alg}，发布者公钥指纹 ${r.keyId}`);
+    console.log(`  公钥：${r.publicKey}`);
+    return;
+  }
+
   if (o.watch) {
     if (o.info) fail('--watch 不能与 --info 同时使用');
     if (o.positional.length !== 1) fail('--watch 需要一个 <插件目录> 参数（只能一个）');
-    watchMode(o.positional[0], { out: o.out, encrypt: o.encrypt });
+    watchMode(o.positional[0], { out: o.out, encrypt: o.encrypt, sign: o.sign });
     return;
   }
 
@@ -558,6 +705,10 @@ function main() {
   if (o.positional.length > 1) fail(`只能指定一个插件目录（收到 ${o.positional.length} 个参数）`);
 
   const r = pack(o.positional[0], { out: o.out, encrypt: o.encrypt });
+  let signed = null;
+  if (o.sign) {
+    signed = signPackageFile(r.out, fs.readFileSync(o.sign, 'utf8'));
+  }
   const kindText = r.kind === 'server' ? '服务端插件' : '客户端插件';
   const targetText = r.kind === 'server'
     ? 'ExPlugin\\hub\\ServerExPlugin\\<id>\\'
@@ -567,6 +718,7 @@ function main() {
   console.log(`  插件    : ${r.name}（id=${r.id}，版本 ${r.version || '—'}）`);
   console.log(`  类型    : ${kindText}（安装到 ${targetText}）`);
   console.log(`  加密    : ${r.encrypted ? '是（AES-256-CBC）' : '否（--no-encrypt）'}`);
+  if (signed) console.log(`  签名    : 是（${signed.alg}，公钥指纹 ${signed.keyId}）`);
   console.log(`  文件数  : ${r.fileCount}`);
   console.log(`  大小    : ${r.bytes} 字节`);
   console.log('  下一步  : 用 TYChat-OfficialPlugins-Setup.exe 导入插件库，再安装到客户端 / 服务端');
@@ -585,6 +737,9 @@ if (require.main === module) {
 module.exports = {
   pack,
   readHeader,
+  signPackageFile,
+  verifyPackageSignature,
+  parseArgs,
   validateRelPath,
   crc32,
   encryptPayload,
