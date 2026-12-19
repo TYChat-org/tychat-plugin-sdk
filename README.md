@@ -170,3 +170,17 @@ await host.file.download(fileId, savePath);   // 宿主代理下载 → { ok, sa
 ```
 
 协议与 HTTP/Range 细节见 `https://github.com/TYChat-org/tychat-protocol/blob/main/docs/file-transfer-contract.md`；示范插件见 `TYChat-org/tychat-plugins` 仓（`file-transfer/client/`）。
+
+## 宿主模拟器（`xpr-sim.cjs`，开发者工具）
+
+不开 TYChat 客户端，直接拉起一个插件进程并按 XPR 协议与它对话（握手 / 事件 / 管道 / 斜杠命令 / 能力调用）：
+
+```bash
+node sdk/xpr-sim.cjs <插件目录> \
+  [--event <topic> '<json>'] [--pipeline <Inbound|Outbound> '<json>'] \
+  [--command <name> [args]] [--capability <name> '<json>'] [--timeout <ms>]
+```
+
+- 收到 `PluginHello` 后回 `HostWelcome`；应答 `HostLog` / `HostConfig*` / `HostStorage*`（内存态）、打印 `HostNotify` / `UiPanelUpdate` 等。
+- 其它请求回 `-32601`；不实现业务发送。
+- 纯逻辑自测：`node --test --test-isolation=none sdk/xpr-sim.test.cjs`。
