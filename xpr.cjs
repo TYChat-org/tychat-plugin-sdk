@@ -70,6 +70,9 @@ const Methods = {
   hostShutdown: 'HostShutdown',
   hostPanelPull: 'HostPanelPull',
   hostCommandInvoke: 'HostCommandInvoke',
+  hostCapabilityList: 'HostCapabilityList',
+  hostCapabilityCall: 'HostCapabilityCall',
+  hostCapabilityInvoke: 'HostCapabilityInvoke',
 };
 
 const Errors = {
@@ -95,6 +98,17 @@ class Host {
     this._pending = new Map();
     this._topicHandlers = new Map(); // topic -> Set<fn>
     this._requestHandlers = new Map(); // method -> fn
+    this._capabilityHandlers = new Map(); // 能力名 -> handler(params, meta)
+
+    // 宿主转发来的能力调用（HostCapabilityInvoke）：按 capability 找 provide 注册的 handler
+    this._requestHandlers.set(Methods.hostCapabilityInvoke, (params) => {
+      const name = String((params && params.capability) || '');
+      const handler = this._capabilityHandlers.get(name);
+      if (typeof handler !== 'function') {
+        throw new XprError(Errors.methodNotFound, `未提供能力：${name}`);
+      }
+      return handler((params && params.params) || {}, { caller: (params && params.caller) || '' });
+    });
     this._readyHandlers = [];
     this._shutdownHandlers = [];
     this._errorHandlers = [];
@@ -232,6 +246,16 @@ class Host {
   }
 
   /**
+   * 注册一个能力实现（清单 capabilities 声明过该能力后，宿主会把 HostCapabilityInvoke 路由到这里）。
+   * handler(params, meta) 可返回对象或 Promise<对象>；meta.caller 是调用方插件 id。
+   */
+  provide(name, handler) {
+    if (typeof handler !== 'function') return this;
+    this._capabilityHandlers.set(String(name || ''), handler);
+    return this;
+  }
+
+  /**
    * 注册斜杠命令回调（宿主发 HostCommandInvoke 请求时按 command 匹配）。
    * params: { command, args, conversationId? }；返回 { text }（宿主发送该文本）、
    * { handled: true }（已处理，不发送）或 {}（宿主按普通消息发送原文本）。
@@ -339,6 +363,10 @@ class Host {
       get: (key) => this.request(Methods.storageGet, { key }).then((r) => r.value),
       set: (key, value) => this.request(Methods.storageSet, { key, value }),
     };
+
+    /** 调用其他插件提供的能力（需要 CapabilityCall 权限）；返回 Promise<结果对象> */
+    this.callCapability = (name, params) =>
+      this.request(Methods.hostCapabilityCall, { capability: String(name || ''), params: params || {} });
 
     this.stop = () => this.request(Methods.hostStop, {});
 

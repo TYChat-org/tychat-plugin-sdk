@@ -313,6 +313,36 @@ async function main() {
       '未知命令回空对象');
   }
 
+  // 11d. 插件间能力：host.provide 处理 HostCapabilityInvoke；callCapability 发 HostCapabilityCall
+  {
+    const h = harness();
+    h.host.provide('echo', (params) => ({ echo: params.value }));
+    h.feed({
+      jsonrpc: '2.0',
+      id: 116,
+      method: 'HostCapabilityInvoke',
+      params: { capability: 'echo', params: { value: 42 }, caller: 'b' },
+    });
+    const ok = await h.waitFor((r) => r.some((m) => m.id === 116 && m.result !== undefined));
+    const resp = h.received.find((m) => m.id === 116);
+    check(ok && resp && resp.result.echo === 42, 'HostCapabilityInvoke 调用 provide 的 handler 并回传结果');
+
+    h.feed({
+      jsonrpc: '2.0',
+      id: 117,
+      method: 'HostCapabilityInvoke',
+      params: { capability: 'missing', params: {} },
+    });
+    const ok2 = await h.waitFor((r) => r.some((m) => m.id === 117 && m.error));
+    check(ok2, '未提供的能力回错误');
+
+    h.host.callCapability('echo', { value: 1 }).catch(() => {});
+    await sleep(20);
+    const sent = h.received.find((m) => m.method === 'HostCapabilityCall');
+    check(Boolean(sent) && sent.params && sent.params.capability === 'echo',
+      'callCapability 发出 HostCapabilityCall');
+  }
+
   // 12. 非 JSON 行容错
   {
     const h = harness();
