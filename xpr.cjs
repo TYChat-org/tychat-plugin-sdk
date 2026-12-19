@@ -69,6 +69,7 @@ const Methods = {
   hostPing: 'HostPing',
   hostShutdown: 'HostShutdown',
   hostPanelPull: 'HostPanelPull',
+  hostCommandInvoke: 'HostCommandInvoke',
 };
 
 const Errors = {
@@ -226,6 +227,23 @@ class Host {
     this._requestHandlers.set(Methods.hostPanelPull, (params) => {
       fn(params);
       return {};
+    });
+    return this;
+  }
+
+  /**
+   * 注册斜杠命令回调（宿主发 HostCommandInvoke 请求时按 command 匹配）。
+   * params: { command, args, conversationId? }；返回 { text }（宿主发送该文本）、
+   * { handled: true }（已处理，不发送）或 {}（宿主按普通消息发送原文本）。
+   */
+  onCommand(name, fn) {
+    if (typeof fn !== 'function') return this;
+    const wanted = String(name || '').toLowerCase();
+    const prev = this._requestHandlers.get(Methods.hostCommandInvoke);
+    this._requestHandlers.set(Methods.hostCommandInvoke, (params) => {
+      const cmd = String(params && params.command || '').toLowerCase();
+      if (cmd !== wanted) return prev ? prev(params) : {};
+      return fn(params) || {};
     });
     return this;
   }

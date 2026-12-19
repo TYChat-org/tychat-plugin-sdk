@@ -287,6 +287,32 @@ async function main() {
     check(got && got.panelId === 'p1', 'onPanelPull 收到 panelId');
   }
 
+  // 11c. HostCommandInvoke 请求：onCommand 按命令名匹配并回 { text }
+  {
+    const h = harness();
+    h.host.onCommand('ping', (params) => ({ text: `pong ${params.args || ''}`.trim() }));
+    h.feed({
+      jsonrpc: '2.0',
+      id: 114,
+      method: 'HostCommandInvoke',
+      params: { command: 'ping', args: 'abc', conversationId: '#general' },
+    });
+    const ok = await h.waitFor((r) => r.some((m) => m.id === 114 && m.result !== undefined));
+    const resp = h.received.find((m) => m.id === 114);
+    check(ok && resp && resp.result.text === 'pong abc', 'HostCommandInvoke handler 返回值被回传');
+
+    h.feed({
+      jsonrpc: '2.0',
+      id: 115,
+      method: 'HostCommandInvoke',
+      params: { command: 'other', args: '' },
+    });
+    const ok2 = await h.waitFor((r) => r.some((m) => m.id === 115 && m.result !== undefined));
+    const resp2 = h.received.find((m) => m.id === 115);
+    check(ok2 && resp2 && resp2.result && Object.keys(resp2.result).length === 0,
+      '未知命令回空对象');
+  }
+
   // 12. 非 JSON 行容错
   {
     const h = harness();
