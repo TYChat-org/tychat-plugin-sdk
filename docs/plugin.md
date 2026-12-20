@@ -92,8 +92,7 @@ TYChat 主程序只负责**聊天客户端**。服务端（Hub）等附加能力
 | `contributes` | 取代 `ui`：`menus` / `panels` / `capabilities` / `pipelines` |
 | 未知字段 | 一律忽略，保证向前兼容 |
 
-> v2 清单的**运行期能力**（RPC 方法、事件订阅、槽位、权限拦截）尚在开发中：
-> 目前内核只解析并登记声明，`subscriptions` / `permissions` 暂不生效。
+> v2 清单的**运行期能力**（RPC 方法、事件订阅、槽位、权限拦截）已由内核实现并生效：`subscriptions` 决定事件投递，`permissions` 按逐项授权约束宿主调用（2026-12-21 更新；此前「尚在开发中/暂不生效」的说明已过时）。
 > 完整设计见 [plugin-kernel-v1.md](https://github.com/TYChat-org/tychat-client/blob/main/docs/plugin-kernel-v1.md)。
 
 ---
