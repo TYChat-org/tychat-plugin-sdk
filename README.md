@@ -167,7 +167,7 @@ const saved = await host.file.pickSave('a.txt'); // { path } 或 { cancelled: tr
 await host.file.sendAsMessage(conversationId, meta); // → { id }
 ```
 
-> 2026-12-29 起宿主不再提供代理上传/下载（`HostFileUpload`/`HostFileDownload` 调用返回 `-32601`，SDK 已移除 `host.file.upload/download` 封装，常量保留兼容）；文件传输由插件用 `service()` 返回的参数自实现 HTTP/Range。
+> 2026-12-30 起宿主不再提供代理上传/下载（`HostFileUpload`/`HostFileDownload` 调用返回 `-32601`，SDK 已移除 `host.file.upload/download` 封装，常量保留兼容）；文件传输由插件用 `service()` 返回的参数自实现 HTTP/Range。
 
 协议与 HTTP/Range 细节见 `https://github.com/TYChat-org/tychat-protocol/blob/main/docs/file-transfer-contract.md`；示范插件见 `TYChat-org/tychat-plugins` 仓（`file-transfer/client/`）。
 

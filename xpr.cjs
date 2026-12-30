@@ -58,7 +58,7 @@ const Methods = {
   filePickOpen: 'HostFilePickOpen',
   filePickSave: 'HostFilePickSave',
   fileSendAsMessage: 'HostFileSendAsMessage',
-  fileUpload: 'HostFileUpload', // 已废弃：2026-12-29 起宿主不再实现（-32601）
+  fileUpload: 'HostFileUpload', // 已废弃：2026-12-30 起宿主不再实现（-32601）
   fileDownload: 'HostFileDownload', // 已废弃：同上
 
   // host → plugin
@@ -371,7 +371,7 @@ class Host {
     this.stop = () => this.request(Methods.hostStop, {});
 
     // 文件传输宿主能力（权限 FileTransfer，契约见 docs/file-transfer-contract.md）
-    // 2026-12-29 起宿主不再提供代理上传/下载（HostFileUpload/HostFileDownload 调用返回 -32601）：
+    // 2026-12-30 起宿主不再提供代理上传/下载（HostFileUpload/HostFileDownload 调用返回 -32601）：
     // 用 service() 取 {host,port,token,maxSize} 后在插件里自己实现 HTTP/Range（参考 TYChatFileTransfer 插件）。
     this.file = {
       service: () => this.request(Methods.fileService, {}),
